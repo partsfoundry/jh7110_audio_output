@@ -8,7 +8,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/partsfoundry/jh7110_audio_output"
 readme = "README.md"
 keywords = ["no-std", "jh7110", "audio", "dma", "risc-v"]
-categories = ["no-std", "embedded", "hardware-support"]
+categories = ["no-std", "no-std::no-alloc", "embedded", "hardware-support"]
 publish = false     # stays false until the release that publishes this crate
 
 #
@@ -18,6 +18,8 @@ publish = false     # stays false until the release that publishes this crate
 # driver program that walks these sequences.
 
 [lints.rust]
+# The crate has no unsafe code, and this keeps it so.
+unsafe_code = "forbid"
 # `cfg(kani)` is set by the Kani model checker, which proves this crate's range check.
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 unsafe_op_in_unsafe_fn = "warn"

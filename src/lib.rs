@@ -56,6 +56,11 @@ pub mod converter;
 pub mod direct_memory_access;
 pub mod ring;
 
+// Runs the README's example as a doctest, so a stranger's first copy of it compiles.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
+
 // Machine-checked proofs (Kani), behind `#[cfg(kani)]` so an ordinary build never sees them.
 #[cfg(kani)]
 mod verification;
