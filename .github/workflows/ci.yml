@@ -1,0 +1,28 @@
+name: check
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+  # The push on main is what the release gate reads. A pull request's runs are recorded at the
+  # pull request's head SHA, never at the merge commit a release dispatches at, so without this
+  # trigger no release can pass the gate.
+  push:
+    branches: [main]
+  # For a push event GitHub lost: a dispatch on main runs the same jobs at the same commit, and the
+  # release gate accepts it there and on no other branch.
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    permissions:
+      contents: read
+      security-events: write
+    uses: partsfoundry/crate-workflows/.github/workflows/check.yml@c1720490bbfdccdb4baa522bb90ceda50511eb23
+    with:
+      # Bare-metal targets the crate builds for, space-separated; empty for a host-only crate.
+      targets: aarch64-unknown-none-softfloat riscv64imac-unknown-none-elf x86_64-unknown-none
+      # The soak publishes nothing, so the manifest carries publish = false on purpose.
+      allow-unpublished: true
+      # Features that cannot be combined, space-separated, left out of the all-features clippy pass.
+      # Empty lints with every feature, the strict default; list a feature only with the reason beside it.
+      exclude-features: ''

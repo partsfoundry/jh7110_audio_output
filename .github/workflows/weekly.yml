@@ -1,0 +1,18 @@
+name: weekly
+on:
+  schedule:
+    - cron: '30 6 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  weekly:
+    # issues: write lets the compared-crates job open, update and close the issue that lists the
+    # crates the README compares with that have released since; without it the run still runs and
+    # the filing ends in a warning.
+    permissions:
+      contents: read
+      issues: write
+    uses: partsfoundry/crate-workflows/.github/workflows/weekly.yml@c1720490bbfdccdb4baa522bb90ceda50511eb23
+    secrets:
+      SETTINGS_TOKEN: ${{ secrets.SETTINGS_TOKEN }}

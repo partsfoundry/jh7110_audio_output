@@ -1,0 +1,13 @@
+name: ruled clears hold
+on:
+  pull_request:
+    types: [labeled, unlabeled]
+permissions:
+  pull-requests: write
+  actions: write
+jobs:
+  ruled:
+    permissions:
+      pull-requests: write
+      actions: write
+    uses: partsfoundry/crate-workflows/.github/workflows/ruled.yml@c1720490bbfdccdb4baa522bb90ceda50511eb23

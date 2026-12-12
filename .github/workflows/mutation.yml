@@ -1,0 +1,17 @@
+name: mutation
+on:
+  schedule:
+    # This repository's own weekday, tried at 08, 10 and 12 UTC. Print the line with
+    # `python3 helpers/mutation_plan.py schedule <repository name>` in the template checkout.
+    - cron: '41 8,10,12 * * 3'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mutation:
+    # issues: write lets a red run file the crate's issue and a green one close it; without it the
+    # run still runs and the filing ends in a warning.
+    permissions:
+      contents: read
+      issues: write
+    uses: partsfoundry/crate-workflows/.github/workflows/mutation.yml@c1720490bbfdccdb4baa522bb90ceda50511eb23
