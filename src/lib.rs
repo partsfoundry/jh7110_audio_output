@@ -8,7 +8,7 @@
 //! - [`direct_memory_access`]: the part of the chip's direct memory access (DMA) engine the
 //!   driver uses, a Synopsys `DesignWare AXI DMA` controller: one channel, one looping chain of
 //!   descriptors over the ring, paced by the converter's handshake.
-//! - [`ring`]: the ring's sizes, adjusted to the contract's rules and the engine's limits, and the
+//! - [`ring`]: the ring's sizes, adjusted to the caller's limits and the engine's, and the
 //!   accounting of what a client wrote, what played and what played as silence.
 //!
 //! A driver walks these and stores what they compute. QEMU models neither the PWMDAC nor this DMA

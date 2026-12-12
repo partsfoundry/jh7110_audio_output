@@ -496,7 +496,7 @@ impl LoopingChain {
     }
 
     /// The store that halts the channel. The driver makes it once a block has finished since the
-    /// `STOP`, as the contract's `STOP` asks, and then waits for [`channel_is_enabled`] to read
+    /// client asked to stop, and then waits for [`channel_is_enabled`] to read
     /// false before it touches the ring or the descriptors.
     #[must_use]
     pub const fn stop(&self) -> (usize, u64) {
@@ -512,7 +512,7 @@ mod tests {
     const REGION_BYTES: u64 = 0x2_0000;
 
     fn chain() -> LoopingChain {
-        // The contract's example geometry: eight blocks of 960 frames.
+        // Eight blocks of 960 frames: 20 milliseconds each at 48 kilohertz.
         LoopingChain::new(REGION, REGION_BYTES, REGION, REGION + 0x1000, 960, 8).unwrap()
     }
 

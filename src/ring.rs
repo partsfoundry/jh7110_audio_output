@@ -1,27 +1,26 @@
-//! **The ring's sizes and its accounting**: what `OPEN`'s sizes become after the driver adjusts
-//! them, where a `WRITE`'s frames go, and how many of the frames played were the client's and how
+//! **The ring's sizes and its accounting**: the sizes a client asks for when it opens the output,
+//! as the driver adjusts them; where each write's frames go, and how many of the frames played were the client's and how
 //! many were silence.
 //!
 //! The ring is `blocks` blocks of `block_frames` frames, and the engine plays them in order,
-//! looping. Frames are counted by absolute position from `START`, so a position's slot is its
+//! looping. Frames are counted by absolute position from the start of playback, so a position's slot is its
 //! remainder by the ring size. The engine is always inside one block, the block in flight; a
 //! client's frames never go into it, only into the blocks after it, so what a block will play is
 //! fixed the moment it enters flight. A frame of that block the client did not write is zero,
 //! which the converter plays as silence, and counts as silence.
 //!
-//! The contract's numbers are parameters ([`Limits`]) rather than imports, so this module depends
-//! on no contract crate; the driver passes the constants of the contract it serves.
+//! The limits a driver serves are parameters ([`Limits`]), so this module depends on no crate that
+//! defines them; the driver passes the numbers of the interface it implements.
 
-/// **What bounds a ring**: the contract's rules and the driver's own limits.
+/// **What bounds a ring**: the limits of the interface the driver serves, and the driver's own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    /// The shortest block, in milliseconds at the rate. The contract's
-    /// `MINIMUM_BLOCK_MILLISECONDS`.
+    /// The shortest block, in milliseconds at the rate, that the interface allows.
     pub minimum_block_milliseconds: u32,
     /// The fewest blocks in a ring. A ring never has fewer than 2, the fewest a looping chain
-    /// takes, so a 0 or a 1 here means 2. The contract's `MINIMUM_RING_BLOCKS`.
+    /// takes, so a 0 or a 1 here means 2.
     pub minimum_ring_blocks: u32,
-    /// The largest ring, in bytes. The contract's `MAXIMUM_RING_BYTES`.
+    /// The largest ring, in bytes, that the interface allows.
     pub maximum_ring_bytes: u32,
     /// The largest block, in frames: the engine's
     /// [`MAXIMUM_BLOCK_ITEMS`](crate::direct_memory_access::MAXIMUM_BLOCK_ITEMS) for one frame an
@@ -31,14 +30,13 @@ pub struct Limits {
     pub maximum_ring_blocks: u32,
 }
 
-/// The default block, 20 milliseconds, and ring, 160 milliseconds: OpenBSD `sndiod`'s defaults,
-/// which the contract's example also uses.
+/// The default block, 20 milliseconds, and ring, 160 milliseconds: OpenBSD `sndiod`'s defaults.
 pub const DEFAULT_BLOCK_MILLISECONDS: u32 = 20;
 /// See [`DEFAULT_BLOCK_MILLISECONDS`].
 pub const DEFAULT_RING_MILLISECONDS: u32 = 160;
 
 /// The descriptors this driver keeps room for, which caps a ring at 64 blocks: one page of 64-byte
-/// descriptors. The contract's 64 KiB ceiling allows more only for blocks under 1,024 bytes.
+/// descriptors. A ring of up to 64 KiB holds more than 64 blocks only when its blocks are under 1,024 bytes.
 pub const MAXIMUM_RING_BLOCKS: u32 = 64;
 
 /// Why a ring's sizes were refused.
@@ -152,9 +150,9 @@ impl core::fmt::Display for AdjustError {
 
 impl core::error::Error for AdjustError {}
 
-/// **The ring `OPEN` gets**: the sizes asked for, each 0 for the driver's default, adjusted to
+/// **The ring a client gets when it opens the output**: the sizes asked for, each 0 for the driver's default, adjusted to
 /// `limits` at `rate_hertz` and `frame_bytes`. The block is set first: the one asked for, or 20
-/// milliseconds, held between the shortest the contract allows and the largest that fits
+/// milliseconds, held between the shortest `limits` allow and the largest that fits
 /// the fewest blocks in the ring. Then the ring: the whole number of those blocks
 /// nearest the size asked for, or nearest 160 milliseconds, held between the fewest blocks and
 /// the most that fit. A ring never has fewer than 2 blocks, the fewest a looping chain takes, so
@@ -241,7 +239,7 @@ pub const fn adjust(
     })
 }
 
-/// The largest count either counter reaches: the contract keeps both below 2^63.
+/// The largest count either counter reaches: each holds there rather than wrap, so it fits a signed 64-bit count.
 pub const MAXIMUM_COUNT: u64 = (1 << 63) - 1;
 
 /// **Where an accepted write's frames go**: `frames` frames, the first `first.1` of them at frame
@@ -323,7 +321,7 @@ impl Ring {
     }
 
     /// **Accepts as many of `frames` as fit**, at most [`Ring::free_frames`], and says where they
-    /// go. The driver copies them there. While stopped, the contract refuses a write past the free
+    /// go. The driver copies them there. While stopped, a driver refuses a write past the free
     /// frames before calling this; while running, the driver holds the rest and offers it again
     /// after the next finished block.
     pub const fn write(&mut self, frames: u32) -> Placement {
@@ -357,7 +355,7 @@ impl Ring {
         }
     }
 
-    /// **`START`**: both counters to zero and block 0 in flight. The driver then starts the engine.
+    /// **Playback starts**: both counters to zero and block 0 in flight. The driver then starts the engine.
     pub const fn start(&mut self) {
         self.played_frames = 0;
         self.silence_frames = 0;
@@ -400,8 +398,8 @@ impl Ring {
         Finished { first_slot, count }
     }
 
-    /// **`STOP`, once the block in flight has finished**: the engine halted, the ring emptied. The
-    /// driver zeroes every slot. The counters keep their values until the next `START`.
+    /// **Playback stops, once the block in flight has finished**: the engine halted, the ring emptied. The
+    /// driver zeroes every slot. The counters keep their values until playback starts again.
     pub const fn stop(&mut self) {
         self.running = false;
         self.written_end = 0;
@@ -409,8 +407,8 @@ impl Ring {
         self.in_flight_written = 0;
     }
 
-    /// **`POSITION`**: the client's frames played and the silence played, each counted when its
-    /// block finishes. Their sum is every frame played since `START`.
+    /// **The position**: the client's frames played and the silence played, each counted when its
+    /// block finishes. Their sum is every frame played since playback started.
     #[must_use]
     pub const fn position(&self) -> (u64, u64) {
         (self.played_frames, self.silence_frames)
@@ -430,7 +428,7 @@ const fn saturate(count: u64) -> u64 {
 mod tests {
     use super::*;
 
-    /// An audio-out contract's numbers, and this driver's.
+    /// An audio-out interface's limits, and this driver's.
     const LIMITS: Limits = Limits {
         minimum_block_milliseconds: 1,
         minimum_ring_blocks: 2,
@@ -441,8 +439,9 @@ mod tests {
     const RATE: u32 = 48_340;
     const FRAME: u32 = 4;
 
-    /// The contract's `Opened::new` rules, restated: what the driver adjusts to must pass them.
-    fn contract_accepts(rate: u32, frame_bytes: u32, geometry: Geometry) -> bool {
+    /// The rules an audio-out interface checks on an opened ring: what the driver adjusts to must
+    /// pass them.
+    fn limits_accept(rate: u32, frame_bytes: u32, geometry: Geometry) -> bool {
         let block = u64::from(geometry.block_frames());
         let ring = u64::from(geometry.ring_frames());
         block * 1_000 >= u64::from(rate)
@@ -617,9 +616,9 @@ mod tests {
         );
     }
 
-    /// Every adjusted geometry passes the contract, over rates, frame sizes and asked sizes.
+    /// Every adjusted geometry passes the limits, over rates, frame sizes and asked sizes.
     #[test]
-    fn every_adjusted_ring_passes_the_contract() {
+    fn every_adjusted_ring_passes_the_limits() {
         let sizes = [
             0,
             1,
@@ -651,7 +650,7 @@ mod tests {
                     for block in sizes {
                         let geometry = adjust(&LIMITS, rate, frame_bytes, ring, block).unwrap();
                         assert!(
-                            contract_accepts(rate, frame_bytes, geometry),
+                            limits_accept(rate, frame_bytes, geometry),
                             "{rate} {frame_bytes} {ring} {block} -> {geometry:?}"
                         );
                         assert_eq!(
