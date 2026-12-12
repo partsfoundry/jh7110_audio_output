@@ -57,8 +57,12 @@ Kani, a model checker that proves a property for every input, checks one propert
 - The range check under every address the chain hands the engine accepts exactly the ranges that
   fit their region. For every base, size, address and length it answers yes only when the range
   starts at or above the base and ends at or below the region's end, with neither end wrapping
-  past 2^64. It never panics. So a chain that `LoopingChain::new` accepts keeps its descriptors and
-  its ring inside the DMA region the caller names.
+  past 2^64. It never panics.
+
+A host test checks every descriptor of chains of 2, 3 and 64 blocks, and of one whose region ends at
+the ring's last byte: each descriptor and its block lie inside the region, its block inside the
+ring, and its link is the next descriptor, the last wrapping to the first. That is tested, not
+proven.
 
 The host tests cover the rest (the register encodings, the rate arithmetic and the ring's
 accounting); no proof does.

@@ -705,6 +705,40 @@ mod tests {
     }
 
     #[test]
+    fn every_descriptor_of_an_accepted_chain_lies_inside_the_region() {
+        let ring = REGION + 0x1000;
+        // Chains of 2, 3 and 64 blocks, and one whose region ends at the ring's last byte.
+        for (blocks, frames, size) in [
+            (2_u32, 960_u32, REGION_BYTES),
+            (3, 960, REGION_BYTES),
+            (64, 100, REGION_BYTES),
+            (8, 960, 0x1000 + 8 * 960 * 4),
+        ] {
+            let chain = LoopingChain::new(REGION, size, REGION, ring, frames, blocks).unwrap();
+            let block_bytes = u64::from(frames) * 4;
+            let ring_end = ring + u64::from(blocks) * block_bytes;
+            for index in 0..blocks {
+                let words = chain.descriptor(index).unwrap().words();
+                let own = chain.descriptor_physical_address(index).unwrap();
+                // The descriptor itself and its 64 bytes lie in the region.
+                assert!(region_contains(REGION, size, own, DESCRIPTOR_BYTES));
+                // The block lies inside the ring, and so inside the region.
+                assert!(words[0] >= ring && words[0] + block_bytes <= ring_end);
+                assert!(region_contains(REGION, size, words[0], block_bytes));
+                // The link is the next descriptor, the last wrapping to the first.
+                let next = if index + 1 == blocks { 0 } else { index + 1 };
+                assert_eq!(words[3], REGION + u64::from(next) * DESCRIPTOR_BYTES);
+                assert!(region_contains(REGION, size, words[3], DESCRIPTOR_BYTES));
+                // The engine's count word holds items minus one, from 1 to the maximum items.
+                let items = words[2] + 1;
+                assert_eq!(items, u64::from(frames));
+                assert!((1..=u64::from(MAXIMUM_BLOCK_ITEMS)).contains(&items));
+            }
+            assert_eq!(chain.descriptor(blocks), None);
+        }
+    }
+
+    #[test]
     fn a_range_is_in_the_region_exactly_when_it_fits() {
         // Exactly the region, and an empty range at its last byte.
         assert!(region_contains(0x1000, 0x100, 0x1000, 0x100));
