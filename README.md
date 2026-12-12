@@ -33,8 +33,8 @@ use jh7110_audio_output::direct_memory_access::{ChainError, LoopingChain};
 // Phase-locked loop 2 at 1,188 megahertz, divided by 8 and by 12, clocks the converter.
 let core = core_clock_hertz(1_188_000_000, 8, 12).unwrap();
 let divider = nearest_divider(core, 48_000);
-assert_eq!(sample_rate_hertz(core, divider), 48_340); // the nearest the clocks give
-assert_eq!(control_word(divider), Some(0x4009));
+assert_eq!(sample_rate_hertz(core, divider), Ok(48_340)); // the nearest the clocks give
+assert_eq!(control_word(divider), Ok(0x4009));
 
 // A 64 KiB DMA region: the descriptors at its start, the ring 4 KiB in.
 let region = 0x8000_0000;

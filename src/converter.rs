@@ -82,31 +82,76 @@ pub const PERIOD_CLOCKS: u64 = 256;
 /// `dmas` property.
 pub const DIRECT_MEMORY_ACCESS_HANDSHAKE: u32 = 22;
 
-/// **The control word that runs the converter at `divider`**: enabled, 8-bit width, the pulse
-/// centered, the divider, the top bit inverted, no shift. `None` for a divider of 0 or past
-/// [`MAXIMUM_DIVIDER`].
-#[must_use]
-pub const fn control_word(divider: u32) -> Option<u32> {
-    if divider == 0 || divider > MAXIMUM_DIVIDER {
-        return None;
-    }
-    Some(
-        CONTROL_ENABLE
-            | (DutyCycle::Center as u32) << CONTROL_DUTY_CYCLE_SHIFT
-            | (divider - 1) << CONTROL_DIVIDER_SHIFT
-            | CONTROL_INVERT_MOST_SIGNIFICANT_BIT,
-    )
+/// Why a divider was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DividerError {
+    /// The divider is 0; the field holds the divider minus one.
+    Zero,
+    /// The divider is past [`MAXIMUM_DIVIDER`], which bits 12:4 cannot hold.
+    AboveMaximum,
 }
 
-/// **The sample rate `core_hertz` gives at `divider`**, rounded to the nearest hertz, which is
-/// the rate the driver reports to its client. 0 for a divider of 0.
-#[must_use]
-pub const fn sample_rate_hertz(core_hertz: u64, divider: u32) -> u64 {
+impl core::fmt::Display for DividerError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Zero => f.write_str("the divider is 0"),
+            Self::AboveMaximum => write!(f, "the divider is above {MAXIMUM_DIVIDER}"),
+        }
+    }
+}
+
+impl core::error::Error for DividerError {}
+
+/// The one check every divider passes: 1 to [`MAXIMUM_DIVIDER`].
+const fn check_divider(divider: u32) -> Result<(), DividerError> {
     if divider == 0 {
-        return 0;
+        Err(DividerError::Zero)
+    } else if divider > MAXIMUM_DIVIDER {
+        Err(DividerError::AboveMaximum)
+    } else {
+        Ok(())
+    }
+}
+
+/// **The control word that runs the converter at `divider`**: enabled, 8-bit width, the pulse
+/// centered, the divider, the top bit inverted, no shift.
+///
+/// # Errors
+///
+/// - [`DividerError::Zero`] for a divider of 0.
+/// - [`DividerError::AboveMaximum`] for a divider past [`MAXIMUM_DIVIDER`].
+pub const fn control_word(divider: u32) -> Result<u32, DividerError> {
+    if let Err(error) = check_divider(divider) {
+        return Err(error);
+    }
+    Ok(CONTROL_ENABLE
+        | (DutyCycle::Center as u32) << CONTROL_DUTY_CYCLE_SHIFT
+        | (divider - 1) << CONTROL_DIVIDER_SHIFT
+        | CONTROL_INVERT_MOST_SIGNIFICANT_BIT)
+}
+
+/// **The sample rate `core_hertz` gives at `divider`**, rounded to the nearest hertz (halves
+/// round up), which is the rate the driver reports to its client. It does not overflow for any
+/// `core_hertz`.
+///
+/// # Errors
+///
+/// - [`DividerError::Zero`] for a divider of 0.
+/// - [`DividerError::AboveMaximum`] for a divider past [`MAXIMUM_DIVIDER`].
+pub const fn sample_rate_hertz(core_hertz: u64, divider: u32) -> Result<u64, DividerError> {
+    if let Err(error) = check_divider(divider) {
+        return Err(error);
     }
     let clocks = PERIOD_CLOCKS * divider as u64;
-    (core_hertz + clocks / 2) / clocks
+    let quotient = core_hertz / clocks;
+    let remainder = core_hertz % clocks;
+    // Rounding half up, without the sum that would overflow near `u64::MAX`.
+    if remainder >= clocks - clocks / 2 {
+        Ok(quotient + 1)
+    } else {
+        Ok(quotient)
+    }
 }
 
 /// **The divider whose rate is nearest `wanted_hertz`**, from 1 to [`MAXIMUM_DIVIDER`]; the lower
@@ -117,7 +162,11 @@ pub const fn nearest_divider(core_hertz: u64, wanted_hertz: u64) -> u32 {
     let mut best_error = u64::MAX;
     let mut divider = 1;
     while divider <= MAXIMUM_DIVIDER {
-        let rate = sample_rate_hertz(core_hertz, divider);
+        let Ok(rate) = sample_rate_hertz(core_hertz, divider) else {
+            // Unreachable for 1..=MAXIMUM_DIVIDER; step on rather than panic.
+            divider += 1;
+            continue;
+        };
         let error = rate.abs_diff(wanted_hertz);
         if error < best_error {
             best = divider;
@@ -252,8 +301,69 @@ mod tests {
             (control_word(MAXIMUM_DIVIDER).unwrap() >> CONTROL_DIVIDER_SHIFT) & 0x1ff,
             0x1ff
         );
-        assert_eq!(control_word(0), None);
-        assert_eq!(control_word(MAXIMUM_DIVIDER + 1), None);
+    }
+
+    #[test]
+    fn control_word_checks_the_divider() {
+        assert_eq!(control_word(0), Err(DividerError::Zero));
+        assert_eq!(control_word(1), Ok(0x4009));
+        assert!(control_word(512).is_ok());
+        assert_eq!(control_word(513), Err(DividerError::AboveMaximum));
+        assert_eq!(control_word(u32::MAX), Err(DividerError::AboveMaximum));
+    }
+
+    #[test]
+    fn sample_rate_checks_the_divider() {
+        assert_eq!(sample_rate_hertz(12_288_000, 0), Err(DividerError::Zero));
+        assert_eq!(sample_rate_hertz(12_288_000, 1), Ok(48_000));
+        assert_eq!(sample_rate_hertz(12_288_000, 512), Ok(94));
+        assert_eq!(
+            sample_rate_hertz(12_288_000, 513),
+            Err(DividerError::AboveMaximum)
+        );
+    }
+
+    #[test]
+    fn sample_rate_does_not_overflow() {
+        assert_eq!(sample_rate_hertz(u64::MAX, 1), Ok(u64::MAX / 256 + 1));
+        assert_eq!(
+            sample_rate_hertz(u64::MAX, 512),
+            Ok(u64::MAX / (256 * 512) + 1)
+        );
+    }
+
+    #[test]
+    fn sample_rate_rounds_half_up_like_the_sum_formula() {
+        for core in [
+            0,
+            1,
+            127,
+            128,
+            129,
+            255,
+            256,
+            12_288_000,
+            12_375_000,
+            1_188_000_000,
+        ] {
+            for divider in [1, 2, 3, 4, 7, 100, 512] {
+                let clocks = PERIOD_CLOCKS * u64::from(divider);
+                assert_eq!(
+                    sample_rate_hertz(core, divider),
+                    Ok((core + clocks / 2) / clocks),
+                    "core {core} divider {divider}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn divider_errors_read_plainly() {
+        assert_eq!(DividerError::Zero.to_string(), "the divider is 0");
+        assert_eq!(
+            DividerError::AboveMaximum.to_string(),
+            "the divider is above 512"
+        );
     }
 
     #[test]
@@ -274,9 +384,9 @@ mod tests {
         let core = core_clock_hertz(PHASE_LOCKED_LOOP_2_HERTZ, 8, 12).unwrap();
         assert_eq!(core, 12_375_000);
         assert_eq!(nearest_divider(core, 48_000), 1);
-        assert_eq!(sample_rate_hertz(core, 1), 48_340);
+        assert_eq!(sample_rate_hertz(core, 1), Ok(48_340));
         // Within 1 percent of 48 kHz.
-        assert!(sample_rate_hertz(core, 1).abs_diff(48_000) * 100 < 48_000);
+        assert!(sample_rate_hertz(core, 1).unwrap().abs_diff(48_000) * 100 < 48_000);
     }
 
     #[test]
@@ -285,7 +395,7 @@ mod tests {
         // rate, so a divider of 4 gives the same sample rate.
         let core = core_clock_hertz(PHASE_LOCKED_LOOP_2_HERTZ, 2, 12).unwrap();
         assert_eq!(nearest_divider(core, 48_000), 4);
-        assert_eq!(sample_rate_hertz(core, 4), 48_340);
+        assert_eq!(sample_rate_hertz(core, 4), Ok(48_340));
     }
 
     #[test]
@@ -293,16 +403,14 @@ mod tests {
         for wanted in [8_000, 11_025, 22_050, 44_100, 48_000, 96_000, 192_000] {
             let core = 12_288_000;
             let chosen = nearest_divider(core, wanted);
-            let error = sample_rate_hertz(core, chosen).abs_diff(wanted);
+            let error = sample_rate_hertz(core, chosen).unwrap().abs_diff(wanted);
             for divider in 1..=MAXIMUM_DIVIDER {
-                assert!(sample_rate_hertz(core, divider).abs_diff(wanted) >= error);
+                assert!(sample_rate_hertz(core, divider).unwrap().abs_diff(wanted) >= error);
             }
         }
         assert_eq!(nearest_divider(12_288_000, 48_000), 1);
         // 36,255 Hz lies halfway between dividers 1 (48,340 Hz) and 2 (24,170 Hz): the lower wins.
         assert_eq!(nearest_divider(12_375_000, 36_255), 1);
-        assert_eq!(sample_rate_hertz(12_288_000, 1), 48_000);
-        assert_eq!(sample_rate_hertz(12_288_000, 0), 0);
         assert_eq!(core_clock_hertz(1, 0, 12), None);
     }
 
