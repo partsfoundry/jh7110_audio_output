@@ -87,10 +87,11 @@ the first bare-metal build. Without it, that build stops with `can't find crate 
 
 ### Running the proofs
 
-The proofs need Kani, which `rustup` does not install. Run `cargo install --locked
-kani-verifier --version 0.68.0`, then `cargo kani setup`. The installation took under a minute.
-The setup step downloads a model checker of about 150 megabytes (the Kani 0.68.0 release asset
-for `x86_64` Linux), so it needs network access; it took under a minute on a fast connection. CI uses version 0.68.0, and another version may verify differently.
+The proofs need Kani, which `rustup` does not install. Run `cargo install --locked kani-verifier
+--version 0.68.0`, then `cargo kani setup`. The installation took under a minute. The setup step
+downloads a model checker of about 140 megabytes (the Kani 0.68.0 release asset for `x86_64` Linux),
+so it needs network access; it took under a minute on a fast connection. CI uses version 0.68.0, and
+another version may verify differently.
 
 Then `cargo kani`, from the crate's directory, runs the one harness. After the build, it took under 2 seconds on an
 `x86_64` Linux machine and peaked near 140 megabytes of resident memory.
