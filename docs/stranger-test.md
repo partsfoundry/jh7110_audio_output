@@ -18,4 +18,12 @@ What a run is:
    not against the stranger.
 4. Record the date on the line below.
 
-Last run: none
+Last run: 2026-12-12
+
+Result of that run: the crate built, passed its tests and its proof, and the falsification patch
+turned the proof red, but the README names no way to install Rust or a C linker, claims
+documentation tests the crate does not have, and its minimum Rust version steps fail until you add the
+target to the 1.88 toolchain. The report is
+[docs/stranger-test-runs/2026-12-12.md](stranger-test-runs/2026-12-12.md); it lists its findings,
+and the issues filed from them are #3, #4, #5, #6, #7 and #8. The run's own debrief withdrew
+findings 7 and 9.
