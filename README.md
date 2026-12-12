@@ -65,11 +65,17 @@ accounting); no proof does.
 
 ## Building and testing
 
+Install Rust with the installer at <https://rustup.rs>. `cargo test` links host programs, so it
+needs a C toolchain too: for example `apt install build-essential` on Debian or Ubuntu, or
+`xcode-select --install` on macOS.
+
 ```sh
 cargo build
 cargo test
-rustup target add riscv64imac-unknown-none-elf
-cargo build --lib --target riscv64imac-unknown-none-elf   # CI also builds aarch64-unknown-none-softfloat and x86_64-unknown-none
+rustup target add riscv64imac-unknown-none-elf aarch64-unknown-none-softfloat x86_64-unknown-none
+cargo build --lib --target riscv64imac-unknown-none-elf
+cargo build --lib --target aarch64-unknown-none-softfloat
+cargo build --lib --target x86_64-unknown-none
 ```
 
 `cargo test` runs the unit tests and the documentation tests. Run `rustup target add` once, before
@@ -78,8 +84,9 @@ the first bare-metal build. Without it, that build stops with `can't find crate 
 ### Running the proofs
 
 The proofs need Kani, which `rustup` does not install. Run `cargo install --locked
-kani-verifier --version 0.68.0`, then `cargo kani setup`. The setup step downloads a model checker, so it needs
-network access. CI uses version 0.68.0, and another version may verify differently.
+kani-verifier --version 0.68.0`, then `cargo kani setup`. The installation took under a minute.
+The setup step downloads a model checker of about 150 megabytes (the Kani 0.68.0 release asset
+for `x86_64` Linux), so it needs network access; it took under a minute on a fast connection. CI uses version 0.68.0, and another version may verify differently.
 
 Then `cargo kani`, from the crate's directory, runs the one harness. After the build, it took under 2 seconds on an
 `x86_64` Linux machine and peaked near 140 megabytes of resident memory.
@@ -102,13 +109,13 @@ Trust the last line of the run: `Complete - 1 successfully verified harnesses, 0
 ```sh
 patch -p1 --no-backup-if-mismatch < falsifications/verification.an_accepted_range_lies_inside_the_region.patch
 cargo kani --harness verification::an_accepted_range_lies_inside_the_region --exact   # ends VERIFICATION:- FAILED
-git checkout -- src
+patch -R -p1 --no-backup-if-mismatch < falsifications/verification.an_accepted_range_lies_inside_the_region.patch
 ```
 
 The patch drops the check that a range ends inside its region. The run ends with
 `Complete - 0 successfully verified harnesses, 1 failures, 1 total.`, and the failed check is
 `"an accepted range ends past the region: the engine would touch a byte outside it"`.
-`git checkout -- src` reverts the patch.
+The second `patch -R` reverts it, which works in a crates.io download as well as a checkout.
 
 ## BUGS
 
@@ -128,8 +135,10 @@ The patch drops the check that a range ends inside its region. The run ends with
 
 ## Minimum Rust version
 
-Rust 1.88, as `rust-version` in `Cargo.toml` says. To check it, run
-`rustup toolchain install 1.88 --profile minimal`, then `cargo +1.88 test` and
+Rust 1.88, as `rust-version` in `Cargo.toml` says. A target belongs to one toolchain, so the
+target you added above is not on 1.88. To check it, run
+`rustup toolchain install 1.88 --profile minimal`, then
+`rustup target add --toolchain 1.88 riscv64imac-unknown-none-elf`, then `cargo +1.88 test` and
 `cargo +1.88 build --lib --target riscv64imac-unknown-none-elf`.
 
 ## License
