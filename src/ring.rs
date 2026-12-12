@@ -1,13 +1,13 @@
 //! **The ring's sizes and its accounting**: the sizes a client asks for when it opens the output,
-//! as the driver adjusts them; where each write's frames go, and how many of the frames played were the client's and how
-//! many were silence.
+//! as the driver adjusts them; where each write's frames go, and how many of the frames played were
+//! the client's and how many were silence.
 //!
 //! The ring is `blocks` blocks of `block_frames` frames, and the engine plays them in order,
-//! looping. Frames are counted by absolute position from the start of playback, so a position's slot is its
-//! remainder by the ring size. The engine is always inside one block, the block in flight; a
-//! client's frames never go into it, only into the blocks after it, so what a block will play is
-//! fixed the moment it enters flight. A frame of that block the client did not write is zero,
-//! which the converter plays as silence, and counts as silence.
+//! looping. Frames are counted by absolute position from the start of playback, so a position's
+//! slot is its remainder by the ring size. The engine is always inside one block, the block in
+//! flight; a client's frames never go into it, only into the blocks after it, so what a block will
+//! play is fixed the moment it enters flight. A frame of that block the client did not write is
+//! zero, which the converter plays as silence, and counts as silence.
 //!
 //! The limits a driver serves are parameters ([`Limits`]), so this module depends on no crate that
 //! defines them; the driver passes the numbers of the interface it implements.
@@ -36,7 +36,8 @@ pub const DEFAULT_BLOCK_MILLISECONDS: u32 = 20;
 pub const DEFAULT_RING_MILLISECONDS: u32 = 160;
 
 /// The descriptors this driver keeps room for, which caps a ring at 64 blocks: one page of 64-byte
-/// descriptors. A ring of up to 64 KiB holds more than 64 blocks only when its blocks are under 1,024 bytes.
+/// descriptors. A ring of up to 64 KiB holds more than 64 blocks only when its blocks are under
+/// 1,024 bytes.
 pub const MAXIMUM_RING_BLOCKS: u32 = 64;
 
 /// Why a ring's sizes were refused.
@@ -150,13 +151,13 @@ impl core::fmt::Display for AdjustError {
 
 impl core::error::Error for AdjustError {}
 
-/// **The ring a client gets when it opens the output**: the sizes asked for, each 0 for the driver's default, adjusted to
-/// `limits` at `rate_hertz` and `frame_bytes`. The block is set first: the one asked for, or 20
-/// milliseconds, held between the shortest `limits` allow and the largest that fits
-/// the fewest blocks in the ring. Then the ring: the whole number of those blocks
-/// nearest the size asked for, or nearest 160 milliseconds, held between the fewest blocks and
-/// the most that fit. A ring never has fewer than 2 blocks, the fewest a looping chain takes, so
-/// the fewest is the larger of `limits.minimum_ring_blocks` and 2.
+/// **The ring a client gets when it opens the output**: the sizes asked for, each 0 for the
+/// driver's default, adjusted to `limits` at `rate_hertz` and `frame_bytes`. The block is set
+/// first: the one asked for, or 20 milliseconds, held between the shortest `limits` allow and the
+/// largest that fits the fewest blocks in the ring. Then the ring: the whole number of those blocks
+/// nearest the size asked for, or nearest 160 milliseconds, held between the fewest blocks and the
+/// most that fit. A ring never has fewer than 2 blocks, the fewest a looping chain takes, so the
+/// fewest is the larger of `limits.minimum_ring_blocks` and 2.
 ///
 /// # Errors
 ///
@@ -239,7 +240,8 @@ pub const fn adjust(
     })
 }
 
-/// The largest count either counter reaches: each holds there rather than wrap, so it fits a signed 64-bit count.
+/// The largest count either counter reaches: each holds there rather than wrap, so it fits a signed
+/// 64-bit count.
 pub const MAXIMUM_COUNT: u64 = (1 << 63) - 1;
 
 /// **Where an accepted write's frames go**: `frames` frames, the first `first.1` of them at frame
@@ -355,7 +357,8 @@ impl Ring {
         }
     }
 
-    /// **Playback starts**: both counters to zero and block 0 in flight. The driver then starts the engine.
+    /// **Playback starts**: both counters to zero and block 0 in flight. The driver then starts the
+    /// engine.
     pub const fn start(&mut self) {
         self.played_frames = 0;
         self.silence_frames = 0;
@@ -398,8 +401,9 @@ impl Ring {
         Finished { first_slot, count }
     }
 
-    /// **Playback stops, once the block in flight has finished**: the engine halted, the ring emptied. The
-    /// driver zeroes every slot. The counters keep their values until playback starts again.
+    /// **Playback stops, once the block in flight has finished**: the engine halted, the ring
+    /// emptied. The driver zeroes every slot. The counters keep their values until playback starts
+    /// again.
     pub const fn stop(&mut self) {
         self.running = false;
         self.written_end = 0;
