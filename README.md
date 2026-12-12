@@ -39,9 +39,9 @@ assert_eq!(control_word(divider), Ok(0x4009));
 // A 64 KiB DMA region: the descriptors at its start, the ring 4 KiB in.
 let region = 0x8000_0000;
 let chain = LoopingChain::new(region, 0x1_0000, region, region + 0x1000, 960, 8).unwrap();
-assert_eq!(chain.block_physical_address(1), region + 0x1000 + 960 * 4);
+assert_eq!(chain.block_physical_address(1), Some(region + 0x1000 + 960 * 4));
 // The chain's last descriptor links back to its first.
-assert_eq!(chain.descriptor(7).words()[3], region);
+assert_eq!(chain.descriptor(7).unwrap().words()[3], region);
 
 // A ring that runs past the region is refused, so the engine never reads outside it.
 assert_eq!(
