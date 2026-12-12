@@ -18,7 +18,8 @@ pub struct Limits {
     /// The shortest block, in milliseconds at the rate. The contract's
     /// `MINIMUM_BLOCK_MILLISECONDS`.
     pub minimum_block_milliseconds: u32,
-    /// The fewest blocks in a ring. The contract's `MINIMUM_RING_BLOCKS`.
+    /// The fewest blocks in a ring. A ring never has fewer than 2, the fewest a looping chain
+    /// takes, so a 0 or a 1 here means 2. The contract's `MINIMUM_RING_BLOCKS`.
     pub minimum_ring_blocks: u32,
     /// The largest ring, in bytes. The contract's `MAXIMUM_RING_BYTES`.
     pub maximum_ring_bytes: u32,
@@ -40,17 +41,79 @@ pub const DEFAULT_RING_MILLISECONDS: u32 = 160;
 /// descriptors. The contract's 64 KiB ceiling allows more only for blocks under 1,024 bytes.
 pub const MAXIMUM_RING_BLOCKS: u32 = 64;
 
-/// **A ring's sizes, in frames**.
+/// Why a ring's sizes were refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GeometryError {
+    /// A block of no frames.
+    ZeroBlockFrames,
+    /// Fewer than 2 blocks, the fewest a looping chain takes.
+    TooFewBlocks,
+    /// The ring's frames, a block's times the count, do not fit in 32 bits.
+    TooManyFrames,
+}
+
+impl core::fmt::Display for GeometryError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::ZeroBlockFrames => "a block holds no frames",
+            Self::TooFewBlocks => "a ring needs at least 2 blocks",
+            Self::TooManyFrames => "the ring's frames do not fit in 32 bits",
+        })
+    }
+}
+
+impl core::error::Error for GeometryError {}
+
+/// **A ring's sizes, in frames**: a block of at least one frame, at least 2 blocks, and a ring
+/// whose frames fit in 32 bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Geometry {
-    /// The frames in one block.
-    pub block_frames: u32,
-    /// The blocks in the ring.
-    pub blocks: u32,
+    // The frames in one block, at least 1.
+    block_frames: u32,
+    // The blocks in the ring, at least 2.
+    blocks: u32,
 }
 
 impl Geometry {
-    /// The frames in the ring.
+    /// A ring of `blocks` blocks of `block_frames` frames.
+    ///
+    /// # Errors
+    ///
+    /// The first rule the sizes break, in this order:
+    ///
+    /// - [`GeometryError::ZeroBlockFrames`] for a block of no frames.
+    /// - [`GeometryError::TooFewBlocks`] for fewer than 2 blocks.
+    /// - [`GeometryError::TooManyFrames`] for a ring of more than `u32::MAX` frames.
+    pub const fn new(block_frames: u32, blocks: u32) -> Result<Self, GeometryError> {
+        if block_frames == 0 {
+            return Err(GeometryError::ZeroBlockFrames);
+        }
+        if blocks < 2 {
+            return Err(GeometryError::TooFewBlocks);
+        }
+        if block_frames.checked_mul(blocks).is_none() {
+            return Err(GeometryError::TooManyFrames);
+        }
+        Ok(Self {
+            block_frames,
+            blocks,
+        })
+    }
+
+    /// The frames in one block, at least 1.
+    #[must_use]
+    pub const fn block_frames(self) -> u32 {
+        self.block_frames
+    }
+
+    /// The blocks in the ring, at least 2.
+    #[must_use]
+    pub const fn blocks(self) -> u32 {
+        self.blocks
+    }
+
+    /// The frames in the ring. [`Geometry::new`] checked the product, so this cannot overflow.
     #[must_use]
     pub const fn ring_frames(self) -> u32 {
         self.block_frames * self.blocks
@@ -62,36 +125,82 @@ const fn nearest(numerator: u64, denominator: u64) -> u64 {
     (numerator + denominator / 2) / denominator
 }
 
+/// Why [`adjust`] found no ring.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AdjustError {
+    /// The rate is 0 hertz.
+    ZeroRate,
+    /// A frame is 0 bytes.
+    ZeroFrameBytes,
+    /// The limits allow fewer blocks than a ring needs.
+    TooFewBlocksAllowed,
+    /// No block length meets the limits at this rate and frame size.
+    NoBlockFits,
+}
+
+impl core::fmt::Display for AdjustError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::ZeroRate => "the rate is 0 hertz",
+            Self::ZeroFrameBytes => "a frame is 0 bytes",
+            Self::TooFewBlocksAllowed => "the limits allow fewer blocks than a ring needs",
+            Self::NoBlockFits => "no block length meets the limits at this rate and frame size",
+        })
+    }
+}
+
+impl core::error::Error for AdjustError {}
+
 /// **The ring `OPEN` gets**: the sizes asked for, each 0 for the driver's default, adjusted to
 /// `limits` at `rate_hertz` and `frame_bytes`. The block is set first: the one asked for, or 20
 /// milliseconds, held between the shortest the contract allows and the largest that fits
-/// `minimum_ring_blocks` times in the ring. Then the ring: the whole number of those blocks
-/// nearest the size asked for, or nearest 160 milliseconds, held between `minimum_ring_blocks` and
-/// the most that fit. `None` when no ring meets every limit, which the contract's own limits never
-/// cause.
-#[must_use]
+/// the fewest blocks in the ring. Then the ring: the whole number of those blocks
+/// nearest the size asked for, or nearest 160 milliseconds, held between the fewest blocks and
+/// the most that fit. A ring never has fewer than 2 blocks, the fewest a looping chain takes, so
+/// the fewest is the larger of `limits.minimum_ring_blocks` and 2.
+///
+/// # Errors
+///
+/// The first rule the arguments break, in this order:
+///
+/// - [`AdjustError::ZeroRate`] for a rate of 0.
+/// - [`AdjustError::ZeroFrameBytes`] for a frame of 0 bytes.
+/// - [`AdjustError::TooFewBlocksAllowed`] when `limits.maximum_ring_blocks` is below the fewest.
+/// - [`AdjustError::NoBlockFits`] when the shortest block the limits allow is longer than the
+///   longest.
 pub const fn adjust(
     limits: &Limits,
     rate_hertz: u32,
     frame_bytes: u32,
     ring_frames: u32,
     block_frames: u32,
-) -> Option<Geometry> {
-    if frame_bytes == 0 || limits.minimum_ring_blocks == 0 {
-        return None;
+) -> Result<Geometry, AdjustError> {
+    let fewest = if limits.minimum_ring_blocks < 2 {
+        2
+    } else {
+        limits.minimum_ring_blocks as u64
+    };
+    if rate_hertz == 0 {
+        return Err(AdjustError::ZeroRate);
+    }
+    if frame_bytes == 0 {
+        return Err(AdjustError::ZeroFrameBytes);
+    }
+    if (limits.maximum_ring_blocks as u64) < fewest {
+        return Err(AdjustError::TooFewBlocksAllowed);
     }
     let rate = rate_hertz as u64;
-    let minimum_blocks = limits.minimum_ring_blocks as u64;
     let shortest = (rate * limits.minimum_block_milliseconds as u64).div_ceil(1_000);
     let shortest = if shortest == 0 { 1 } else { shortest };
-    let fitting = limits.maximum_ring_bytes as u64 / frame_bytes as u64 / minimum_blocks;
+    let fitting = limits.maximum_ring_bytes as u64 / frame_bytes as u64 / fewest;
     let longest = if fitting < limits.maximum_block_frames as u64 {
         fitting
     } else {
         limits.maximum_block_frames as u64
     };
-    if shortest > longest || (limits.maximum_ring_blocks as u64) < minimum_blocks {
-        return None;
+    if shortest > longest {
+        return Err(AdjustError::NoBlockFits);
     }
     let asked = if block_frames == 0 {
         nearest(rate * DEFAULT_BLOCK_MILLISECONDS as u64, 1_000)
@@ -117,14 +226,16 @@ pub const fn adjust(
         ring_frames as u64
     };
     let blocks = nearest(asked_ring, block);
-    let blocks = if blocks < minimum_blocks {
-        minimum_blocks
+    let blocks = if blocks < fewest {
+        fewest
     } else if blocks > most {
         most
     } else {
         blocks
     };
-    Some(Geometry {
+    // The block is at least 1, the count is at least `fewest`, and `block * blocks * frame_bytes`
+    // is at most `maximum_ring_bytes`, so the product fits in `u32` and both sizes fit too.
+    Ok(Geometry {
         block_frames: block as u32,
         blocks: blocks as u32,
     })
@@ -172,7 +283,8 @@ pub struct Ring {
 }
 
 impl Ring {
-    /// A stopped, empty ring of `geometry`.
+    /// A stopped, empty ring of `geometry`. A [`Geometry`] cannot be zero, so [`Ring::write`]
+    /// cannot divide by zero.
     #[must_use]
     pub const fn new(geometry: Geometry) -> Self {
         Self {
@@ -331,7 +443,7 @@ mod tests {
 
     /// The contract's `Opened::new` rules, restated: what the driver adjusts to must pass them.
     fn contract_accepts(rate: u32, frame_bytes: u32, geometry: Geometry) -> bool {
-        let block = u64::from(geometry.block_frames);
+        let block = u64::from(geometry.block_frames());
         let ring = u64::from(geometry.ring_frames());
         block * 1_000 >= u64::from(rate)
             && ring >= block * 2
@@ -342,11 +454,11 @@ mod tests {
     #[test]
     fn defaults_are_twenty_and_one_hundred_sixty_milliseconds() {
         let geometry = adjust(&LIMITS, RATE, FRAME, 0, 0).unwrap();
-        assert_eq!(geometry.block_frames, 967);
-        assert_eq!(geometry.blocks, 8);
+        assert_eq!(geometry.block_frames(), 967);
+        assert_eq!(geometry.blocks(), 8);
         let at_48_000 = adjust(&LIMITS, 48_000, FRAME, 0, 0).unwrap();
         assert_eq!(
-            (at_48_000.block_frames, at_48_000.ring_frames()),
+            (at_48_000.block_frames(), at_48_000.ring_frames()),
             (960, 7_680)
         );
     }
@@ -354,20 +466,14 @@ mod tests {
     #[test]
     fn asked_sizes_are_kept_when_they_fit() {
         let geometry = adjust(&LIMITS, 48_000, FRAME, 7_680, 960).unwrap();
-        assert_eq!(
-            geometry,
-            Geometry {
-                block_frames: 960,
-                blocks: 8
-            }
-        );
+        assert_eq!(geometry, Geometry::new(960, 8).unwrap());
     }
 
     #[test]
     fn sizes_are_held_to_the_limits() {
         // A block under a millisecond grows to one.
         assert_eq!(
-            adjust(&LIMITS, RATE, FRAME, 0, 10).unwrap().block_frames,
+            adjust(&LIMITS, RATE, FRAME, 0, 10).unwrap().block_frames(),
             49
         );
         // The shortest block is the rate times the minimum milliseconds, rounded up.
@@ -378,62 +484,137 @@ mod tests {
         assert_eq!(
             adjust(&five_milliseconds, 48_000, FRAME, 0, 10)
                 .unwrap()
-                .block_frames,
+                .block_frames(),
             240
         );
         // A block too large for two in 64 KiB shrinks to half of it.
         assert_eq!(
             adjust(&LIMITS, RATE, FRAME, 0, 60_000)
                 .unwrap()
-                .block_frames,
+                .block_frames(),
             8_192
         );
         // A ring of one block grows to two.
-        assert_eq!(adjust(&LIMITS, RATE, FRAME, 900, 960).unwrap().blocks, 2);
+        assert_eq!(adjust(&LIMITS, RATE, FRAME, 900, 960).unwrap().blocks(), 2);
         // A ring past 64 KiB shrinks to fit.
         let big = adjust(&LIMITS, RATE, FRAME, 1_000_000, 960).unwrap();
-        assert_eq!(big.blocks, 17);
+        assert_eq!(big.blocks(), 17);
         // Small blocks stop at the descriptor budget.
-        assert_eq!(adjust(&LIMITS, RATE, FRAME, 16_000, 49).unwrap().blocks, 64);
+        assert_eq!(
+            adjust(&LIMITS, RATE, FRAME, 16_000, 49).unwrap().blocks(),
+            64
+        );
         // A ring between whole blocks goes to the nearest.
         assert_eq!(
-            adjust(&LIMITS, RATE, FRAME, 2_500, 1_000).unwrap().blocks,
+            adjust(&LIMITS, RATE, FRAME, 2_500, 1_000).unwrap().blocks(),
             3
         );
         assert_eq!(
-            adjust(&LIMITS, RATE, FRAME, 2_400, 1_000).unwrap().blocks,
+            adjust(&LIMITS, RATE, FRAME, 2_400, 1_000).unwrap().blocks(),
             2
         );
     }
 
     #[test]
-    fn impossible_limits_give_none() {
+    fn impossible_limits_are_refused_by_cause() {
+        assert_eq!(adjust(&LIMITS, 0, FRAME, 0, 0), Err(AdjustError::ZeroRate));
+        assert_eq!(
+            adjust(&LIMITS, RATE, 0, 0, 0),
+            Err(AdjustError::ZeroFrameBytes)
+        );
         let tight = Limits {
             maximum_ring_bytes: 100,
             ..LIMITS
         };
-        assert_eq!(adjust(&tight, RATE, FRAME, 0, 0), None);
-        let no_descriptors = Limits {
-            maximum_ring_blocks: 1,
-            ..LIMITS
-        };
-        assert_eq!(adjust(&no_descriptors, RATE, FRAME, 0, 0), None);
-        // The edges themselves are possible: the shortest block is the longest, and the fewest
-        // blocks are the most.
+        assert_eq!(
+            adjust(&tight, RATE, FRAME, 0, 0),
+            Err(AdjustError::NoBlockFits)
+        );
+        // The most blocks must reach the fewest, which is at least 2: equal is accepted, one
+        // below is refused.
+        for (minimum, fewest) in [(0, 2), (1, 2), (2, 2), (5, 5)] {
+            let limits = Limits {
+                minimum_ring_blocks: minimum,
+                maximum_ring_blocks: fewest,
+                ..LIMITS
+            };
+            assert_eq!(adjust(&limits, RATE, FRAME, 0, 0).unwrap().blocks(), fewest);
+            let below = Limits {
+                maximum_ring_blocks: fewest - 1,
+                ..limits
+            };
+            assert_eq!(
+                adjust(&below, RATE, FRAME, 0, 0),
+                Err(AdjustError::TooFewBlocksAllowed)
+            );
+        }
+        // The shortest block is the longest: accepted; one more millisecond: refused.
         let one_size = Limits {
             maximum_block_frames: 49,
             ..LIMITS
         };
         assert_eq!(
-            adjust(&one_size, RATE, FRAME, 0, 0).unwrap().block_frames,
+            adjust(&one_size, RATE, FRAME, 0, 0).unwrap().block_frames(),
             49
         );
-        let two_blocks = Limits {
-            maximum_ring_blocks: 2,
-            ..LIMITS
+        let one_more = Limits {
+            minimum_block_milliseconds: 2,
+            ..one_size
         };
-        assert_eq!(adjust(&two_blocks, RATE, FRAME, 0, 0).unwrap().blocks, 2);
-        assert_eq!(adjust(&LIMITS, RATE, 0, 0, 0), None);
+        assert_eq!(
+            adjust(&one_more, RATE, FRAME, 0, 0),
+            Err(AdjustError::NoBlockFits)
+        );
+    }
+
+    #[test]
+    fn a_geometry_is_checked_where_it_is_built() {
+        assert_eq!(Geometry::new(0, 0), Err(GeometryError::ZeroBlockFrames));
+        assert_eq!(Geometry::new(0, 8), Err(GeometryError::ZeroBlockFrames));
+        assert_eq!(Geometry::new(1, 0), Err(GeometryError::TooFewBlocks));
+        assert_eq!(Geometry::new(1, 1), Err(GeometryError::TooFewBlocks));
+        assert!(Geometry::new(1, 2).is_ok());
+        assert_eq!(
+            Geometry::new(u32::MAX / 3, 3).unwrap().ring_frames(),
+            u32::MAX
+        );
+        assert_eq!(
+            Geometry::new(u32::MAX / 3 + 1, 3),
+            Err(GeometryError::TooManyFrames)
+        );
+        assert_eq!(
+            Geometry::new(65_536, 65_536),
+            Err(GeometryError::TooManyFrames)
+        );
+    }
+
+    #[test]
+    fn ring_errors_read_plainly() {
+        assert_eq!(
+            GeometryError::ZeroBlockFrames.to_string(),
+            "a block holds no frames"
+        );
+        assert_eq!(
+            GeometryError::TooFewBlocks.to_string(),
+            "a ring needs at least 2 blocks"
+        );
+        assert_eq!(
+            GeometryError::TooManyFrames.to_string(),
+            "the ring's frames do not fit in 32 bits"
+        );
+        assert_eq!(AdjustError::ZeroRate.to_string(), "the rate is 0 hertz");
+        assert_eq!(
+            AdjustError::ZeroFrameBytes.to_string(),
+            "a frame is 0 bytes"
+        );
+        assert_eq!(
+            AdjustError::TooFewBlocksAllowed.to_string(),
+            "the limits allow fewer blocks than a ring needs"
+        );
+        assert_eq!(
+            AdjustError::NoBlockFits.to_string(),
+            "no block length meets the limits at this rate and frame size"
+        );
     }
 
     /// Every adjusted geometry passes the contract, over rates, frame sizes and asked sizes.
@@ -473,7 +654,11 @@ mod tests {
                             contract_accepts(rate, frame_bytes, geometry),
                             "{rate} {frame_bytes} {ring} {block} -> {geometry:?}"
                         );
-                        assert!(geometry.blocks <= MAXIMUM_RING_BLOCKS);
+                        assert_eq!(
+                            Geometry::new(geometry.block_frames(), geometry.blocks()),
+                            Ok(geometry)
+                        );
+                        assert!(geometry.blocks() <= MAXIMUM_RING_BLOCKS);
                     }
                 }
             }
@@ -481,10 +666,7 @@ mod tests {
     }
 
     fn small_ring() -> Ring {
-        Ring::new(Geometry {
-            block_frames: 100,
-            blocks: 4,
-        })
+        Ring::new(Geometry::new(100, 4).unwrap())
     }
 
     #[test]
