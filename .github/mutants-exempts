@@ -8,3 +8,18 @@
 # refused too, so this list can only shrink by a diff that says why. The old `<file>:<line> #
 # <reason>` form is still read, with a warning, until helpers/mutants_exempts_convert.py in the
 # template rewrites it.
+src/converter.rs: replace | with ^ in control_word (3 mutants) # bit 0, bits 3:2 (duty 0 to 2), bits 12:4 (divider - 1 below 512) and bit 14 never overlap
+src/converter.rs: replace += with *= in nearest_divider # a step of *= 1 never leaves the loop, so the mutant hangs rather than fails a test
+src/converter.rs: replace | with ^ in stereo_word # the left sample in bits 15:0 and the right in bits 31:16 never overlap
+src/converter.rs: replace | with ^ in FieldStore::apply # old & !mask and value & mask share no bit
+src/direct_memory_access.rs: replace | with ^ in channel_enable # bit 8 + channel and bit channel never overlap, since a channel is below 4
+src/direct_memory_access.rs: replace | with ^ (8 mutants) # each constant joins disjoint fields: bits 14:5 and 21:16; 1:0 and 3:2; 10:8 and 13:11; 15:14 and 19:18; and bit 6, bits 13:8, bits 19:14, bit 58 and bit 63
+src/direct_memory_access.rs: replace | with ^ in playback_configuration (2 mutants) # bits 3:0, bits 15:11 (handshake 22) and bit 32 never overlap
+src/direct_memory_access.rs: replace | with ^ in LoopingChain::start (2 mutants) # bit 0 and bits 14:5 and 21:16 never overlap, nor do bits 0 and 1
+src/direct_memory_access.rs: replace + with - in LoopingChain::descriptor # converter::SAMPLE_PORT is 0, so adding it and subtracting it give the same address
+src/ring.rs: replace < with <= in adjust (5 mutants) # each takes the lesser or greater of two values, and both branches give the same value when the two are equal
+src/ring.rs: replace > with >= in adjust (2 mutants) # each clamps to a bound, and both branches give the same value when the operand equals the bound
+src/ring.rs: replace < with <= in Ring::write (2 mutants) # each takes the lesser of two counts, and both branches give the same count when the two are equal
+src/ring.rs: replace < with <= in Ring::enter_flight # it raises written_end to start + block, and at equality it stores the value already there
+src/ring.rs: replace += with *= in Ring::engine_at # a step of *= 1 never leaves the loop, so the mutant hangs rather than fails a test
+src/ring.rs: replace > with >= in saturate # at count == MAXIMUM_COUNT both branches return MAXIMUM_COUNT

@@ -4,11 +4,12 @@
 //!
 //! - [`converter`]: the pulse-width-modulation digital-to-analog converter (PWMDAC) that drives the
 //!   jack: its two registers, its control word, the rate its clocks give, and the pin routing that
-//!   sends its two outputs to pads 33 and 34 of the general-purpose input output (GPIO) bank.
+//!   sends its two outputs to the general-purpose input output (GPIO) pads the caller names, with
+//!   the `VisionFive` 2 jack's, 33 and 34, as a constant.
 //! - [`direct_memory_access`]: the part of the chip's direct memory access (DMA) engine the
 //!   driver uses, a Synopsys `DesignWare AXI DMA` controller: one channel, one looping chain of
 //!   descriptors over the ring, paced by the converter's handshake.
-//! - [`ring`]: the ring's sizes, adjusted to the contract's rules and the engine's limits, and the
+//! - [`ring`]: the ring's sizes, adjusted to the caller's limits and the engine's, and the
 //!   accounting of what a client wrote, what played and what played as silence.
 //!
 //! A driver walks these and stores what they compute. QEMU models neither the PWMDAC nor this DMA
@@ -55,6 +56,11 @@
 pub mod converter;
 pub mod direct_memory_access;
 pub mod ring;
+
+// Runs the README's example as a doctest, so a stranger's first copy of it compiles.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 // Machine-checked proofs (Kani), behind `#[cfg(kani)]` so an ordinary build never sees them.
 #[cfg(kani)]

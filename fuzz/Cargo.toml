@@ -1,0 +1,26 @@
+# The cargo-fuzz targets, in a workspace of their own so that `cargo build` and `cargo test` at the
+# root never build them. They need nightly: `cargo +nightly fuzz run <target>`.
+
+[package]
+name = "jh7110_audio_output-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.jh7110_audio_output]
+path = ".."
+
+[[bin]]
+name = "jh7110_audio_output_ring"
+path = "fuzz_targets/jh7110_audio_output_ring.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

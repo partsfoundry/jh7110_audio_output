@@ -10,7 +10,8 @@ chip computes before it stores anything. It holds three modules:
 
 - `converter`: the pulse-width-modulation digital-to-analog converter (PWMDAC) that drives the
   jack. It covers its two registers, its control word, the sample rate its clocks give, and the pin
-  routing that sends its two outputs to the jack's pads.
+  routing that sends its two outputs to the pair of pads the caller names (the `VisionFive` 2
+  jack's are a constant).
 - `direct_memory_access`: the part of the chip's direct memory access (DMA) engine, a Synopsys
   `DesignWare AXI DMA` controller, that playback uses. That is one channel and one looping chain of
   descriptors over a ring, paced by the converter's handshake.
@@ -27,21 +28,32 @@ Pick the converter's divider for 48 kilohertz, then build the chain that loops o
 960 frames:
 
 ```rust
-use jh7110_audio_output::converter::{control_word, core_clock_hertz, nearest_divider, sample_rate_hertz};
+use jh7110_audio_output::converter::{
+    control_word, core_clock_hertz, nearest_divider, pin_routing, sample_rate_hertz, DutyCycle, Pad,
+    PadError, StereoPads, VISIONFIVE_2_JACK,
+};
 use jh7110_audio_output::direct_memory_access::{ChainError, LoopingChain};
 
 // Phase-locked loop 2 at 1,188 megahertz, divided by 8 and by 12, clocks the converter.
 let core = core_clock_hertz(1_188_000_000, 8, 12).unwrap();
 let divider = nearest_divider(core, 48_000);
-assert_eq!(sample_rate_hertz(core, divider), 48_340); // the nearest the clocks give
-assert_eq!(control_word(divider), Some(0x4009));
+assert_eq!(sample_rate_hertz(core, divider), Ok(48_340)); // the nearest the clocks give
+assert_eq!(control_word(divider, DutyCycle::Center), Ok(0x4009));
+
+// Route the two outputs to the VisionFive 2's jack; a pad past GPIO63, or one pad for both
+// outputs, is refused.
+let stores = pin_routing(VISIONFIVE_2_JACK);
+assert_eq!(stores[0].offset, 0x60);
+assert_eq!(Pad::new(64), Err(PadError::PastLast));
+let left = VISIONFIVE_2_JACK.left();
+assert_eq!(StereoPads::new(left, left), Err(PadError::Same));
 
 // A 64 KiB DMA region: the descriptors at its start, the ring 4 KiB in.
 let region = 0x8000_0000;
 let chain = LoopingChain::new(region, 0x1_0000, region, region + 0x1000, 960, 8).unwrap();
-assert_eq!(chain.block_physical_address(1), region + 0x1000 + 960 * 4);
+assert_eq!(chain.block_physical_address(1), Some(region + 0x1000 + 960 * 4));
 // The chain's last descriptor links back to its first.
-assert_eq!(chain.descriptor(7).words()[3], region);
+assert_eq!(chain.descriptor(7).unwrap().words()[3], region);
 
 // A ring that runs past the region is refused, so the engine never reads outside it.
 assert_eq!(
@@ -57,19 +69,29 @@ Kani, a model checker that proves a property for every input, checks one propert
 - The range check under every address the chain hands the engine accepts exactly the ranges that
   fit their region. For every base, size, address and length it answers yes only when the range
   starts at or above the base and ends at or below the region's end, with neither end wrapping
-  past 2^64. It never panics. So a chain that `LoopingChain::new` accepts keeps its descriptors and
-  its ring inside the DMA region the caller names.
+  past 2^64. It never panics.
+
+A host test checks every descriptor of chains of 2, 3 and 64 blocks, and of one whose region ends at
+the ring's last byte. Each descriptor and its block lie inside the region, its block lies inside the
+ring, and its link is the next descriptor, the last wrapping to the first. That is tested, not
+proven.
 
 The host tests cover the rest (the register encodings, the rate arithmetic and the ring's
 accounting); no proof does.
 
 ## Building and testing
 
+Install Rust with the installer at <https://rustup.rs>. `cargo test` links host programs, so it
+needs a C toolchain too: for example `apt install build-essential` on Debian or Ubuntu, or
+`xcode-select --install` on macOS.
+
 ```sh
 cargo build
 cargo test
-rustup target add riscv64imac-unknown-none-elf
-cargo build --lib --target riscv64imac-unknown-none-elf   # CI also builds aarch64-unknown-none-softfloat and x86_64-unknown-none
+rustup target add riscv64imac-unknown-none-elf aarch64-unknown-none-softfloat x86_64-unknown-none
+cargo build --lib --target riscv64imac-unknown-none-elf
+cargo build --lib --target aarch64-unknown-none-softfloat
+cargo build --lib --target x86_64-unknown-none
 ```
 
 `cargo test` runs the unit tests and the documentation tests. Run `rustup target add` once, before
@@ -77,9 +99,11 @@ the first bare-metal build. Without it, that build stops with `can't find crate 
 
 ### Running the proofs
 
-The proofs need Kani, which `rustup` does not install. Run `cargo install --locked
-kani-verifier --version 0.68.0`, then `cargo kani setup`. The setup step downloads a model checker, so it needs
-network access. CI uses version 0.68.0, and another version may verify differently.
+The proofs need Kani, which `rustup` does not install. Run `cargo install --locked kani-verifier
+--version 0.68.0`, then `cargo kani setup`. The installation took under a minute. The setup step
+downloads a model checker of about 140 megabytes (the Kani 0.68.0 release asset for `x86_64` Linux),
+so it needs network access; it took under a minute on a fast connection. CI uses version 0.68.0, and
+another version may verify differently.
 
 Then `cargo kani`, from the crate's directory, runs the one harness. After the build, it took under 2 seconds on an
 `x86_64` Linux machine and peaked near 140 megabytes of resident memory.
@@ -102,13 +126,13 @@ Trust the last line of the run: `Complete - 1 successfully verified harnesses, 0
 ```sh
 patch -p1 --no-backup-if-mismatch < falsifications/verification.an_accepted_range_lies_inside_the_region.patch
 cargo kani --harness verification::an_accepted_range_lies_inside_the_region --exact   # ends VERIFICATION:- FAILED
-git checkout -- src
+patch -R -p1 --no-backup-if-mismatch < falsifications/verification.an_accepted_range_lies_inside_the_region.patch
 ```
 
 The patch drops the check that a range ends inside its region. The run ends with
 `Complete - 0 successfully verified harnesses, 1 failures, 1 total.`, and the failed check is
 `"an accepted range ends past the region: the engine would touch a byte outside it"`.
-`git checkout -- src` reverts the patch.
+The second `patch -R` reverts it, which works in a crates.io download as well as a checkout.
 
 ## BUGS
 
@@ -128,8 +152,10 @@ The patch drops the check that a range ends inside its region. The run ends with
 
 ## Minimum Rust version
 
-Rust 1.88, as `rust-version` in `Cargo.toml` says. To check it, run
-`rustup toolchain install 1.88 --profile minimal`, then `cargo +1.88 test` and
+Rust 1.88, as `rust-version` in `Cargo.toml` says. A target belongs to one toolchain, so the
+target you added above is not on 1.88. To check it, run
+`rustup toolchain install 1.88 --profile minimal`, then
+`rustup target add --toolchain 1.88 riscv64imac-unknown-none-elf`, then `cargo +1.88 test` and
 `cargo +1.88 build --lib --target riscv64imac-unknown-none-elf`.
 
 ## License
