@@ -247,6 +247,7 @@ pub const MAXIMUM_COUNT: u64 = (1 << 63) - 1;
 /// **Where an accepted write's frames go**: `frames` frames, the first `first.1` of them at frame
 /// slot `first.0` of the ring and the rest at slot 0. Slots count frames, not bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Placement {
     /// The frames accepted, which may be fewer than offered.
     pub frames: u32,
@@ -259,6 +260,7 @@ pub struct Placement {
 /// **Blocks the engine finished**: `count` blocks from block slot `first_slot`, wrapping. The
 /// driver zeroes each and marks its descriptor valid again before the engine comes round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Finished {
     /// The first finished block's slot.
     pub first_slot: u32,

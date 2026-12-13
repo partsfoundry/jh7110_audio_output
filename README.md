@@ -10,7 +10,7 @@ chip computes before it stores anything. It holds three modules:
 
 - `converter`: the pulse-width-modulation digital-to-analog converter (PWMDAC) that drives the
   jack. It covers its two registers, its control word, the sample rate its clocks give, and the pin
-  routing that sends its two outputs to the pads the caller names (the `VisionFive` 2
+  routing that sends its two outputs to the pair of pads the caller names (the `VisionFive` 2
   jack's are a constant).
 - `direct_memory_access`: the part of the chip's direct memory access (DMA) engine, a Synopsys
   `DesignWare AXI DMA` controller, that playback uses. That is one channel and one looping chain of
@@ -30,7 +30,7 @@ Pick the converter's divider for 48 kilohertz, then build the chain that loops o
 ```rust
 use jh7110_audio_output::converter::{
     control_word, core_clock_hertz, nearest_divider, pin_routing, sample_rate_hertz, DutyCycle, Pad,
-    PadError, VISIONFIVE_2_JACK,
+    PadError, StereoPads, VISIONFIVE_2_JACK,
 };
 use jh7110_audio_output::direct_memory_access::{ChainError, LoopingChain};
 
@@ -40,10 +40,13 @@ let divider = nearest_divider(core, 48_000);
 assert_eq!(sample_rate_hertz(core, divider), Ok(48_340)); // the nearest the clocks give
 assert_eq!(control_word(divider, DutyCycle::Center), Ok(0x4009));
 
-// Route the two outputs to the VisionFive 2's jack; a pad past GPIO63 is refused.
-let stores = pin_routing(VISIONFIVE_2_JACK.left, VISIONFIVE_2_JACK.right);
+// Route the two outputs to the VisionFive 2's jack; a pad past GPIO63, or one pad for both
+// outputs, is refused.
+let stores = pin_routing(VISIONFIVE_2_JACK);
 assert_eq!(stores[0].offset, 0x60);
 assert_eq!(Pad::new(64), Err(PadError::PastLast));
+let left = VISIONFIVE_2_JACK.left();
+assert_eq!(StereoPads::new(left, left), Err(PadError::Same));
 
 // A 64 KiB DMA region: the descriptors at its start, the ring 4 KiB in.
 let region = 0x8000_0000;

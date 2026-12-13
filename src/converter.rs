@@ -11,9 +11,11 @@
 //! **The pads and the duty cycle are the caller's.** Linux and the BSDs take the converter's pads
 //! from the board's device tree, through a separate pin-control driver, and Linux's driver fixes
 //! the duty cycle at [`DutyCycle::Center`]. This crate computes the pin-mux stores itself, from
-//! the pads its caller names ([`pin_routing`]), so a driver needs no pin-control driver to route
-//! the outputs; it takes the duty cycle as a parameter of [`control_word`]; and
-//! [`VISIONFIVE_2_JACK`] names one board's pads.
+//! the pair of pads its caller names ([`StereoPads`]), so a driver needs no pin-control driver to
+//! route the outputs; it takes the duty cycle as a parameter of [`control_word`]; and
+//! [`VISIONFIVE_2_JACK`] names one board's pads. Linux's pin-control core refuses a second claim on
+//! a pin a device already holds; [`StereoPads::new`] refuses one pad for both outputs in the same
+//! spirit, before any store is computed.
 
 /// The block's base, `0x100b_0000`: the `PWMDAC` row of the manual's system memory map, which gives
 /// it a 64 KiB window, and Linux's `jh7110.dtsi` agrees on the base.
@@ -120,12 +122,15 @@ pub const LAST_PAD: u32 = 63;
 pub enum PadError {
     /// The pad is past [`LAST_PAD`].
     PastLast,
+    /// The left and right pads are the same pad.
+    Same,
 }
 
 impl core::fmt::Display for PadError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::PastLast => write!(f, "the pad is past GPIO{LAST_PAD}"),
+            Self::Same => write!(f, "the left and right pads are the same pad"),
         }
     }
 }
@@ -158,13 +163,41 @@ impl Pad {
     }
 }
 
-/// The two pads a board wires to its left and right outputs.
+/// **The two pads a board wires to its left and right outputs**, two different pads.
+/// [`StereoPads::new`] and [`VISIONFIVE_2_JACK`] are the only ways to get one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StereoPads {
+    // The pad the left output drives.
+    left: Pad,
+    // The pad the right output drives.
+    right: Pad,
+}
+
+impl StereoPads {
+    /// The pair that sends the left output to `left` and the right to `right`.
+    ///
+    /// # Errors
+    ///
+    /// - [`PadError::Same`] when `left` and `right` are the same pad.
+    pub const fn new(left: Pad, right: Pad) -> Result<Self, PadError> {
+        if left.0 == right.0 {
+            Err(PadError::Same)
+        } else {
+            Ok(Self { left, right })
+        }
+    }
+
     /// The pad the left output drives.
-    pub left: Pad,
+    #[must_use]
+    pub const fn left(self) -> Pad {
+        self.left
+    }
+
     /// The pad the right output drives.
-    pub right: Pad,
+    #[must_use]
+    pub const fn right(self) -> Pad {
+        self.right
+    }
 }
 
 /// The pads the `VisionFive` 2 schematic routes to its headphone jack: GPIO33 left and GPIO34
@@ -336,20 +369,17 @@ const fn drive(pad: Pad) -> FieldStore {
     }
 }
 
-/// **The four stores that route the converter's outputs to `left` and `right`**: each output's
-/// signal selected first, then each pad driven, so a pad never drives the signal it held before.
+/// **The four stores that route the converter's outputs to `pads`**: each output's signal selected
+/// first, then each pad driven, so a pad never drives the signal it held before.
 ///
-/// For the `VisionFive` 2's jack, pass [`VISIONFIVE_2_JACK`]'s `left` and `right`.
-///
-/// Given the same pad twice, the right output's store comes second, so the pad carries the right
-/// output.
+/// For the `VisionFive` 2's jack, pass [`VISIONFIVE_2_JACK`].
 #[must_use]
-pub const fn pin_routing(left: Pad, right: Pad) -> [FieldStore; 4] {
+pub const fn pin_routing(pads: StereoPads) -> [FieldStore; 4] {
     [
-        select(left, LEFT_OUTPUT_SIGNAL),
-        select(right, RIGHT_OUTPUT_SIGNAL),
-        drive(left),
-        drive(right),
+        select(pads.left, LEFT_OUTPUT_SIGNAL),
+        select(pads.right, RIGHT_OUTPUT_SIGNAL),
+        drive(pads.left),
+        drive(pads.right),
     ]
 }
 
@@ -510,10 +540,9 @@ mod tests {
 
     #[test]
     fn the_jack_routing_touches_only_its_two_pads() {
-        assert_eq!(VISIONFIVE_2_JACK.left.number(), 33);
-        assert_eq!(VISIONFIVE_2_JACK.right.number(), 34);
-        let [left, right, left_enable, right_enable] =
-            pin_routing(VISIONFIVE_2_JACK.left, VISIONFIVE_2_JACK.right);
+        assert_eq!(VISIONFIVE_2_JACK.left().number(), 33);
+        assert_eq!(VISIONFIVE_2_JACK.right().number(), 34);
+        let [left, right, left_enable, right_enable] = pin_routing(VISIONFIVE_2_JACK);
         // The manual's table 2-603: GPIO33 is bits 14:8 and GPIO34 bits 22:16 of FMUX 24 at 0x60.
         assert_eq!(
             (left.offset, left.mask, left.value),
@@ -542,8 +571,25 @@ mod tests {
     }
 
     #[test]
+    fn stereo_pads_refuse_one_pad_twice() {
+        let p = Pad::new(33).unwrap();
+        assert_eq!(StereoPads::new(p, p), Err(PadError::Same));
+        assert_eq!(
+            StereoPads::new(VISIONFIVE_2_JACK.left(), VISIONFIVE_2_JACK.right()),
+            Ok(VISIONFIVE_2_JACK)
+        );
+        let swapped = StereoPads::new(VISIONFIVE_2_JACK.right(), VISIONFIVE_2_JACK.left()).unwrap();
+        assert_eq!(swapped.left().number(), 34);
+        assert_eq!(
+            PadError::Same.to_string(),
+            "the left and right pads are the same pad"
+        );
+    }
+
+    #[test]
     fn routing_at_the_first_and_last_pads_stays_in_the_window() {
-        let stores = pin_routing(Pad::new(0).unwrap(), Pad::new(LAST_PAD).unwrap());
+        let pads = StereoPads::new(Pad::new(0).unwrap(), Pad::new(LAST_PAD).unwrap()).unwrap();
+        let stores = pin_routing(pads);
         let triples = stores.map(|store| (store.offset, store.mask, store.value));
         assert_eq!(
             triples,
