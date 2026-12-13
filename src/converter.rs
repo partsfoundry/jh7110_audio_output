@@ -268,15 +268,13 @@ pub const fn nearest_divider(core_hertz: u64, wanted_hertz: u64) -> u32 {
     let mut best_error = u64::MAX;
     let mut divider = 1;
     while divider <= MAXIMUM_DIVIDER {
-        let Ok(rate) = sample_rate_hertz(core_hertz, divider) else {
-            // Unreachable for 1..=MAXIMUM_DIVIDER; step on rather than panic.
-            divider += 1;
-            continue;
-        };
-        let error = rate.abs_diff(wanted_hertz);
-        if error < best_error {
-            best = divider;
-            best_error = error;
+        // Every divider from 1 to MAXIMUM_DIVIDER is valid, so the rate is always there.
+        if let Ok(rate) = sample_rate_hertz(core_hertz, divider) {
+            let error = rate.abs_diff(wanted_hertz);
+            if error < best_error {
+                best = divider;
+                best_error = error;
+            }
         }
         divider += 1;
     }
