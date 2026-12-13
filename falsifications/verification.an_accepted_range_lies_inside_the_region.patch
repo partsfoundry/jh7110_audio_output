@@ -14,7 +14,7 @@ the region and ends past it.
 diff --git a/src/direct_memory_access.rs b/src/direct_memory_access.rs
 --- a/src/direct_memory_access.rs
 +++ b/src/direct_memory_access.rs
-@@ -243,7 +243,7 @@
+@@ -271,7 +271,7 @@
      length: u64,
  ) -> bool {
      match (physical_address.checked_add(length), base.checked_add(size)) {
