@@ -383,7 +383,7 @@ impl LoopingChain {
     #[must_use]
     pub const fn descriptor_physical_address(&self, index: u32) -> Option<u64> {
         if index < self.blocks {
-            Some(self.descriptor_address_at(index))
+            Some(self.descriptor_physical_address_at(index))
         } else {
             None
         }
@@ -393,19 +393,19 @@ impl LoopingChain {
     #[must_use]
     pub const fn block_physical_address(&self, index: u32) -> Option<u64> {
         if index < self.blocks {
-            Some(self.block_address_at(index))
+            Some(self.block_physical_address_at(index))
         } else {
             None
         }
     }
 
     /// The address of descriptor `index`, already below `blocks`.
-    const fn descriptor_address_at(&self, index: u32) -> u64 {
+    const fn descriptor_physical_address_at(&self, index: u32) -> u64 {
         self.descriptors + index as u64 * DESCRIPTOR_BYTES
     }
 
     /// The address of block `index`'s first frame, already below `blocks`.
-    const fn block_address_at(&self, index: u32) -> u64 {
+    const fn block_physical_address_at(&self, index: u32) -> u64 {
         self.ring + index as u64 * self.block_frames as u64 * 4
     }
 
@@ -422,10 +422,10 @@ impl LoopingChain {
             index + 1
         };
         Some(Descriptor {
-            source: self.block_address_at(index),
+            source: self.block_physical_address_at(index),
             destination: converter::BASE_PHYSICAL_ADDRESS + converter::SAMPLE_PORT as u64,
             items: self.block_frames,
-            next: self.descriptor_address_at(next),
+            next: self.descriptor_physical_address_at(next),
             control: PLAYBACK_CONTROL,
         })
     }
@@ -488,7 +488,10 @@ impl LoopingChain {
                 CONFIGURATION_ENABLE | CONFIGURATION_INTERRUPT_ENABLE,
             ),
             (channel_configuration(CHANNEL), playback_configuration()),
-            (channel_link_pointer(CHANNEL), self.descriptor_address_at(0)),
+            (
+                channel_link_pointer(CHANNEL),
+                self.descriptor_physical_address_at(0),
+            ),
             (channel_interrupt_status_enable(CHANNEL), interrupts),
             (channel_interrupt_signal_enable(CHANNEL), interrupts),
             (CHANNEL_ENABLE, channel_enable(CHANNEL)),
@@ -595,9 +598,9 @@ mod tests {
         assert_eq!(last[0], REGION + 0x1000 + 7 * 960 * 4);
         assert_eq!(last[3], REGION);
         for index in 0..8 {
-            let address = chain.descriptor_physical_address(index).unwrap();
-            assert_eq!(chain.block_at(address), Some(index));
-            assert_eq!(chain.block_at(address | 0x3f), Some(index));
+            let physical_address = chain.descriptor_physical_address(index).unwrap();
+            assert_eq!(chain.block_at(physical_address), Some(index));
+            assert_eq!(chain.block_at(physical_address | 0x3f), Some(index));
         }
         assert_eq!(chain.block_at(REGION + 8 * 64), None);
         assert_eq!(chain.block_at(REGION - 64), None);
