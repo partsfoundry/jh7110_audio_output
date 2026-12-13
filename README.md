@@ -69,7 +69,7 @@ Kani, a model checker that proves a property for every input, checks one propert
   past 2^64. It never panics.
 
 A host test checks every descriptor of chains of 2, 3 and 64 blocks, and of one whose region ends at
-the ring's last byte: each descriptor and its block lie inside the region, its block inside the
+the ring's last byte. Each descriptor and its block lie inside the region, its block lies inside the
 ring, and its link is the next descriptor, the last wrapping to the first. That is tested, not
 proven.
 
