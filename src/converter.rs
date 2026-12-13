@@ -7,6 +7,13 @@
 //! interrupt; the DMA engine feeds it through handshake [`DIRECT_MEMORY_ACCESS_HANDSHAKE`]. The register meanings come
 //! from Linux's `sound/soc/starfive/jh7110_pwmdac.c`, read for facts only; the clock, reset and
 //! pin-mux facts come from the JH7110 technical reference manual, cited by table.
+//!
+//! **The pads and the duty cycle are the caller's.** Linux and the BSDs take the converter's pads
+//! from the board's device tree, through a separate pin-control driver, and Linux's driver fixes
+//! the duty cycle at [`DutyCycle::Center`]. This crate computes the pin-mux stores itself, from
+//! the pads its caller names ([`pin_routing`]), so a driver needs no pin-control driver to route
+//! the outputs; it takes the duty cycle as a parameter of [`control_word`]; and
+//! [`VISIONFIVE_2_JACK`] names one board's pads.
 
 /// The block's base, `0x100b_0000`: the `PWMDAC` row of the manual's system memory map, which gives
 /// it a 64 KiB window, and Linux's `jh7110.dtsi` agrees on the base.
@@ -103,6 +110,70 @@ impl core::fmt::Display for DividerError {
 
 impl core::error::Error for DividerError {}
 
+/// The system pin mux's last pad, GPIO63: its 16 output-enable words, from [`PIN_OUTPUT_ENABLE`]
+/// to [`PIN_OUTPUT_SELECT`], hold four pads each, GPIO0 to GPIO63.
+pub const LAST_PAD: u32 = 63;
+
+/// Why a pad was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PadError {
+    /// The pad is past [`LAST_PAD`].
+    PastLast,
+}
+
+impl core::fmt::Display for PadError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::PastLast => write!(f, "the pad is past GPIO{LAST_PAD}"),
+        }
+    }
+}
+
+impl core::error::Error for PadError {}
+
+/// **A pad of the system pin mux**, GPIO0 to GPIO63 ([`LAST_PAD`]). [`Pad::new`] is the only way
+/// to build one, so every pad [`pin_routing`] takes has a field in the pin-mux words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pad(u32);
+
+impl Pad {
+    /// The pad with GPIO number `number`.
+    ///
+    /// # Errors
+    ///
+    /// - [`PadError::PastLast`] for a number past [`LAST_PAD`].
+    pub const fn new(number: u32) -> Result<Self, PadError> {
+        if number > LAST_PAD {
+            Err(PadError::PastLast)
+        } else {
+            Ok(Self(number))
+        }
+    }
+
+    /// The pad's GPIO number.
+    #[must_use]
+    pub const fn number(self) -> u32 {
+        self.0
+    }
+}
+
+/// The two pads a board wires to its left and right outputs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StereoPads {
+    /// The pad the left output drives.
+    pub left: Pad,
+    /// The pad the right output drives.
+    pub right: Pad,
+}
+
+/// The pads the `VisionFive` 2 schematic routes to its headphone jack: GPIO33 left and GPIO34
+/// right.
+pub const VISIONFIVE_2_JACK: StereoPads = StereoPads {
+    left: Pad(33),
+    right: Pad(34),
+};
+
 /// The one check every divider passes: 1 to [`MAXIMUM_DIVIDER`].
 const fn check_divider(divider: u32) -> Result<(), DividerError> {
     if divider == 0 {
@@ -115,18 +186,20 @@ const fn check_divider(divider: u32) -> Result<(), DividerError> {
 }
 
 /// **The control word that runs the converter at `divider`**: enabled, 8-bit width, the pulse
-/// centered, the divider, the top bit inverted, no shift.
+/// placed by `duty`, the divider, the top bit inverted, no shift.
+///
+/// [`DutyCycle::Center`] gives the word Linux's driver writes.
 ///
 /// # Errors
 ///
 /// - [`DividerError::Zero`] for a divider of 0.
 /// - [`DividerError::AboveMaximum`] for a divider past [`MAXIMUM_DIVIDER`].
-pub const fn control_word(divider: u32) -> Result<u32, DividerError> {
+pub const fn control_word(divider: u32, duty: DutyCycle) -> Result<u32, DividerError> {
     if let Err(error) = check_divider(divider) {
         return Err(error);
     }
     Ok(CONTROL_ENABLE
-        | (DutyCycle::Center as u32) << CONTROL_DUTY_CYCLE_SHIFT
+        | (duty as u32) << CONTROL_DUTY_CYCLE_SHIFT
         | (divider - 1) << CONTROL_DIVIDER_SHIFT
         | CONTROL_INVERT_MOST_SIGNIFICANT_BIT)
 }
@@ -201,10 +274,6 @@ pub const fn stereo_word(left: i16, right: i16) -> u32 {
     (left as u16 as u32) | (right as u16 as u32) << 16
 }
 
-/// The left output's pad, GPIO33, which the `VisionFive` 2 schematic routes to the jack.
-pub const LEFT_PIN: u32 = 33;
-/// The right output's pad, GPIO34.
-pub const RIGHT_PIN: u32 = 34;
 /// The output signal index of `u0_pwmdac_pwmdac_left_output`, the manual's GPIO output list
 /// (table 2-41, which lists output signals as well as enables).
 pub const LEFT_OUTPUT_SIGNAL: u32 = 28;
@@ -247,35 +316,40 @@ impl FieldStore {
     }
 }
 
-/// The store that selects `signal` as `pin`'s output.
-const fn select(pin: u32, signal: u32) -> FieldStore {
-    let shift = (pin % 4) * 8;
+/// The store that selects `signal` as `pad`'s output.
+const fn select(pad: Pad, signal: u32) -> FieldStore {
+    let shift = (pad.0 % 4) * 8;
     FieldStore {
-        offset: PIN_OUTPUT_SELECT + 4 * (pin / 4) as usize,
+        offset: PIN_OUTPUT_SELECT + 4 * (pad.0 / 4) as usize,
         mask: 0x7f << shift,
         value: signal << shift,
     }
 }
 
-/// The store that drives `pin` always.
-const fn drive(pin: u32) -> FieldStore {
-    let shift = (pin % 4) * 8;
+/// The store that drives `pad` always.
+const fn drive(pad: Pad) -> FieldStore {
+    let shift = (pad.0 % 4) * 8;
     FieldStore {
-        offset: PIN_OUTPUT_ENABLE + 4 * (pin / 4) as usize,
+        offset: PIN_OUTPUT_ENABLE + 4 * (pad.0 / 4) as usize,
         mask: 0x3f << shift,
         value: 0,
     }
 }
 
-/// **The four stores that route the converter to the jack**: each output's signal selected first,
-/// then each pad driven, so a pad never drives the signal it held before.
+/// **The four stores that route the converter's outputs to `left` and `right`**: each output's
+/// signal selected first, then each pad driven, so a pad never drives the signal it held before.
+///
+/// For the `VisionFive` 2's jack, pass [`VISIONFIVE_2_JACK`]'s `left` and `right`.
+///
+/// Given the same pad twice, the right output's store comes second, so the pad carries the right
+/// output.
 #[must_use]
-pub const fn pin_routing() -> [FieldStore; 4] {
+pub const fn pin_routing(left: Pad, right: Pad) -> [FieldStore; 4] {
     [
-        select(LEFT_PIN, LEFT_OUTPUT_SIGNAL),
-        select(RIGHT_PIN, RIGHT_OUTPUT_SIGNAL),
-        drive(LEFT_PIN),
-        drive(RIGHT_PIN),
+        select(left, LEFT_OUTPUT_SIGNAL),
+        select(right, RIGHT_OUTPUT_SIGNAL),
+        drive(left),
+        drive(right),
     ]
 }
 
@@ -288,7 +362,7 @@ mod tests {
 
     #[test]
     fn control_word_sets_each_field() {
-        let word = control_word(1).unwrap();
+        let word = control_word(1, DutyCycle::Center).unwrap();
         assert_eq!(word & CONTROL_ENABLE, CONTROL_ENABLE);
         assert_eq!(word & CONTROL_TEN_BIT_WIDTH, 0);
         assert_eq!((word >> CONTROL_DUTY_CYCLE_SHIFT) & 0b11, 2);
@@ -298,18 +372,31 @@ mod tests {
         assert_eq!((word >> CONTROL_LEFT_SHIFT_SHIFT) & 0b111, 0);
         assert_eq!(word, 0x4009);
         assert_eq!(
-            (control_word(MAXIMUM_DIVIDER).unwrap() >> CONTROL_DIVIDER_SHIFT) & 0x1ff,
+            (control_word(MAXIMUM_DIVIDER, DutyCycle::Center).unwrap() >> CONTROL_DIVIDER_SHIFT)
+                & 0x1ff,
             0x1ff
         );
     }
 
     #[test]
     fn control_word_checks_the_divider() {
-        assert_eq!(control_word(0), Err(DividerError::Zero));
-        assert_eq!(control_word(1), Ok(0x4009));
-        assert!(control_word(512).is_ok());
-        assert_eq!(control_word(513), Err(DividerError::AboveMaximum));
-        assert_eq!(control_word(u32::MAX), Err(DividerError::AboveMaximum));
+        let center = DutyCycle::Center;
+        assert_eq!(control_word(0, center), Err(DividerError::Zero));
+        assert_eq!(control_word(1, center), Ok(0x4009));
+        assert!(control_word(512, center).is_ok());
+        assert_eq!(control_word(513, center), Err(DividerError::AboveMaximum));
+        assert_eq!(
+            control_word(u32::MAX, center),
+            Err(DividerError::AboveMaximum)
+        );
+    }
+
+    #[test]
+    fn control_word_places_the_duty_cycle() {
+        assert_eq!(control_word(1, DutyCycle::Left), Ok(0x4001));
+        assert_eq!(control_word(1, DutyCycle::Right), Ok(0x4005));
+        assert_eq!(control_word(1, DutyCycle::Center), Ok(0x4009));
+        assert_eq!(control_word(0, DutyCycle::Left), Err(DividerError::Zero));
     }
 
     #[test]
@@ -422,8 +509,11 @@ mod tests {
     }
 
     #[test]
-    fn pin_routing_touches_only_the_two_pads() {
-        let [left, right, left_enable, right_enable] = pin_routing();
+    fn the_jack_routing_touches_only_its_two_pads() {
+        assert_eq!(VISIONFIVE_2_JACK.left.number(), 33);
+        assert_eq!(VISIONFIVE_2_JACK.right.number(), 34);
+        let [left, right, left_enable, right_enable] =
+            pin_routing(VISIONFIVE_2_JACK.left, VISIONFIVE_2_JACK.right);
         // The manual's table 2-603: GPIO33 is bits 14:8 and GPIO34 bits 22:16 of FMUX 24 at 0x60.
         assert_eq!(
             (left.offset, left.mask, left.value),
@@ -440,5 +530,29 @@ mod tests {
         let word = right.apply(left.apply(0x0d00_0000));
         assert_eq!(word, 0x0d1d_1c00);
         assert_eq!(right_enable.apply(left_enable.apply(u32::MAX)), 0xffc0_c0ff);
+    }
+
+    #[test]
+    fn pad_refuses_a_number_past_the_last() {
+        assert_eq!(Pad::new(0).map(Pad::number), Ok(0));
+        assert_eq!(Pad::new(LAST_PAD).map(Pad::number), Ok(63));
+        assert_eq!(Pad::new(LAST_PAD + 1), Err(PadError::PastLast));
+        assert_eq!(Pad::new(u32::MAX), Err(PadError::PastLast));
+        assert_eq!(PadError::PastLast.to_string(), "the pad is past GPIO63");
+    }
+
+    #[test]
+    fn routing_at_the_first_and_last_pads_stays_in_the_window() {
+        let stores = pin_routing(Pad::new(0).unwrap(), Pad::new(LAST_PAD).unwrap());
+        let triples = stores.map(|store| (store.offset, store.mask, store.value));
+        assert_eq!(
+            triples,
+            [
+                (0x40, 0x7f, 28),
+                (0x7c, 0x7f00_0000, 29 << 24),
+                (0x00, 0x3f, 0),
+                (0x3c, 0x3f00_0000, 0),
+            ]
+        );
     }
 }

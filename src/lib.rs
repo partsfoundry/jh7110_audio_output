@@ -4,7 +4,8 @@
 //!
 //! - [`converter`]: the pulse-width-modulation digital-to-analog converter (PWMDAC) that drives the
 //!   jack: its two registers, its control word, the rate its clocks give, and the pin routing that
-//!   sends its two outputs to pads 33 and 34 of the general-purpose input output (GPIO) bank.
+//!   sends its two outputs to the general-purpose input output (GPIO) pads the caller names, with
+//!   the `VisionFive` 2 jack's, 33 and 34, as a constant.
 //! - [`direct_memory_access`]: the part of the chip's direct memory access (DMA) engine the
 //!   driver uses, a Synopsys `DesignWare AXI DMA` controller: one channel, one looping chain of
 //!   descriptors over the ring, paced by the converter's handshake.
