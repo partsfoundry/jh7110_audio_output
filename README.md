@@ -134,6 +134,28 @@ The patch drops the check that a range ends inside its region. The run ends with
 `"an accepted range ends past the region: the engine would touch a byte outside it"`.
 The second `patch -R` reverts it, which works in a crates.io download as well as a checkout.
 
+## What a reader reaches for instead
+
+No crate peer exists. Sound out of the StarFive JH7110 is one block of one silicon part, and
+crates.io holds no crate that computes any of it: no divider, no control word, no looping
+descriptor chain, no ring accounting. A comparison would need a second program for the same block,
+and there is none.
+
+A reader who wants the block working today reads a kernel. Linux drives the converter in
+`sound/soc/starfive/jh7110_pwmdac.c` and takes its samples through the chip's DesignWare direct
+memory access engine. Beside that, StarFive's technical reference manual describes the block, and
+its U-Boot device trees give the clock tree and the pin routing. None of them decides anything for
+you: a driver maps the window, stores to it, and works with the register values inline, and the
+documents describe the block from outside.
+
+The driver's file name is the only evidence of what this crate read. It names no revision, and the
+tree records none, so this section cites no comparison and the tree carries no
+`docs/compared-crates.toml`.
+
+What this crate adds is the decisions as values: `nearest_divider`, `control_word` and the rate
+arithmetic a host test calls with no board, the chain built to stay inside its region, and the
+ring's accounting. It maps nothing, so a driver of any shape can carry the answers.
+
 ## BUGS
 
 - Nothing here has run on a board. Only a board can answer which half of a stereo word plays on
@@ -149,26 +171,6 @@ The second `patch -R` reverts it, which works in a crates.io download as well as
   with the processors' caches. No source describes this engine's path to memory.
 - The converter's register meanings come from one GPL driver alone, read for facts.
 - The crate leaves the pads' bias and drive strength as the boot firmware set them.
-
-## How it differs from what a stranger would reach for
-
-No crate peer exists. Sound out of the StarFive JH7110 is one block of one silicon part, and
-crates.io holds no crate that computes any of it: no divider, no control word, no looping
-descriptor chain, no ring accounting. A comparison would need a second program for the same block,
-and there is none.
-
-A reader who wants the block working today reads a kernel. Linux drives the converter in
-`sound/soc/starfive/jh7110_pwmdac.c` and takes its samples through the chip's DesignWare direct
-memory access engine. Beside that, StarFive's technical reference manual describes the block, and
-its U-Boot device trees give the clock tree and the pin routing. None of them decides anything for
-you: a driver maps the window, stores to it, and works with the register values inline, and the
-documents describe the block from outside.
-
-What this crate adds is the decisions as values: `nearest_divider`, `control_word` and the rate
-arithmetic a host test calls with no board, the chain built to stay inside its region, and the
-ring's accounting. It maps nothing, so a driver of any shape can carry the answers.
-[`docs/compared-crates.toml`](https://github.com/partsfoundry/jh7110_audio_output/blob/main/docs/compared-crates.toml)
-records, on 2026-12-15, that no crate is compared here.
 
 ## Minimum Rust version
 
