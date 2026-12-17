@@ -1,6 +1,6 @@
 [package]
 name = "jh7110_audio_output"
-version = "0.1.0"
+version = "0.1.0-pre.1"
 edition = "2024"
 rust-version = "1.88"
 description = "Sound out of a StarFive JH7110's headphone jack, as pure logic: the PWM converter's registers and rate, its pin routing, the DMA engine's looping descriptor chain and the ring's accounting"
