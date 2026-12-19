@@ -253,8 +253,8 @@ pub struct Placement {
     pub frames: u32,
     /// The slot and length of the first run.
     pub first: (u32, u32),
-    /// The length of the second run, which starts at slot 0; 0 when the write does not wrap.
-    pub second: u32,
+    /// The length of the wrapped run, which starts at slot 0; 0 when the write does not wrap.
+    pub wrapped: u32,
 }
 
 /// **Blocks the engine finished**: `count` blocks from block slot `first_slot`, wrapping. The
@@ -339,7 +339,7 @@ impl Ring {
         Placement {
             frames,
             first: (slot, first),
-            second: frames - first,
+            wrapped: frames - first,
         }
     }
 
@@ -684,7 +684,7 @@ mod tests {
             Placement {
                 frames: 250,
                 first: (0, 250),
-                second: 0
+                wrapped: 0
             }
         );
         assert_eq!(ring.free_frames(), 150);
@@ -694,7 +694,7 @@ mod tests {
             Placement {
                 frames: 150,
                 first: (250, 150),
-                second: 0
+                wrapped: 0
             }
         );
         assert_eq!(ring.free_frames(), 0);
@@ -722,7 +722,7 @@ mod tests {
             Placement {
                 frames: 100,
                 first: (0, 100),
-                second: 0
+                wrapped: 0
             }
         );
         assert_eq!(
@@ -764,7 +764,7 @@ mod tests {
             Placement {
                 frames: 10,
                 first: (200, 10),
-                second: 0
+                wrapped: 0
             }
         );
         ring.engine_at(2);
@@ -797,7 +797,7 @@ mod tests {
             Placement {
                 frames: 200,
                 first: (250, 150),
-                second: 50
+                wrapped: 50
             }
         );
         let mut wrapping = small_ring();
@@ -809,7 +809,7 @@ mod tests {
             Placement {
                 frames: 100,
                 first: (350, 50),
-                second: 50
+                wrapped: 50
             }
         );
     }

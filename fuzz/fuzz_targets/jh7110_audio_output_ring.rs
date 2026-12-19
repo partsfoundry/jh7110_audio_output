@@ -28,8 +28,8 @@ fuzz_target!(|data: &[u8]| {
                 assert!(placement.frames <= free);
                 assert!(placement.first.0 < ring_frames);
                 assert!(placement.first.0 + placement.first.1 <= ring_frames);
-                assert_eq!(placement.first.1 + placement.second, placement.frames);
-                if placement.second > 0 {
+                assert_eq!(placement.first.1 + placement.wrapped, placement.frames);
+                if placement.wrapped > 0 {
                     assert_eq!(placement.first.0 + placement.first.1, ring_frames);
                 }
             }
