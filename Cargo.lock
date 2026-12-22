@@ -4,4 +4,4 @@ version = 4
 
 [[package]]
 name = "jh7110_audio_output"
-version = "0.1.0-pre.1"
+version = "0.1.0-pre.2"
