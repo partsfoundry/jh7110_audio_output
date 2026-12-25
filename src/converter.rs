@@ -47,7 +47,8 @@ pub const CONTROL_TEN_BIT_WIDTH: u32 = 1 << 1;
 #[doc(alias = "JH7110_PWMDAC_DUTY_CYCLE_LOW")]
 pub const CONTROL_DUTY_CYCLE_SHIFT: u32 = 2;
 
-/// Where in its period a pulse sits: the values of [`CONTROL`] bits 3:2.
+/// Where in its period a pulse sits: the values of [`CONTROL`] bits 3:2. The order is that of the
+/// field's values, not of the pulse's position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u32)]
 pub enum DutyCycle {
