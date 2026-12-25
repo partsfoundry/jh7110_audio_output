@@ -27,11 +27,11 @@ pub const COMPATIBLE: &[u8] = b"starfive,jh7110-pwmdac";
 /// **The sample port**, offset `0x00`, Linux's `JH7110_PWMDAC_WDATA`: one 32-bit store is one
 /// stereo frame of two signed 16-bit samples.
 #[doc(alias = "JH7110_PWMDAC_WDATA")]
-pub const SAMPLE_PORT: usize = 0x00;
+pub const SAMPLE_PORT: u32 = 0x00;
 
 /// **The control word**, offset `0x04`, Linux's `JH7110_PWMDAC_CTRL`.
 #[doc(alias = "JH7110_PWMDAC_CTRL")]
-pub const CONTROL: usize = 0x04;
+pub const CONTROL: u32 = 0x04;
 
 /// Bit 0 of [`CONTROL`]: the converter runs. Linux's `JH7110_PWMDAC_ENABLE`.
 #[doc(alias = "JH7110_PWMDAC_ENABLE")]
@@ -48,7 +48,7 @@ pub const CONTROL_TEN_BIT_WIDTH: u32 = 1 << 1;
 pub const CONTROL_DUTY_CYCLE_SHIFT: u32 = 2;
 
 /// Where in its period a pulse sits: the values of [`CONTROL`] bits 3:2.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u32)]
 pub enum DutyCycle {
     /// The pulse starts the period. Linux's `PWMDAC_CYCLE_LEFT`.
@@ -95,9 +95,11 @@ pub const DIRECT_MEMORY_ACCESS_HANDSHAKE: u32 = 22;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DividerError {
-    /// The divider is 0; the field holds the divider minus one.
+    /// A divider of 0: the converter's, which [`Divider::new`] refuses because its field holds the
+    /// divider minus one, or one of the two clock dividers [`core_clock_hertz`] takes.
     Zero,
-    /// The divider is past [`MAXIMUM_DIVIDER`], which bits 12:4 cannot hold.
+    /// The divider is past [`MAXIMUM_DIVIDER`], which bits 12:4 cannot hold; [`Divider::new`]
+    /// refuses it.
     AboveMaximum,
 }
 
@@ -139,7 +141,7 @@ impl core::error::Error for PadError {}
 
 /// **A pad of the system pin mux**, GPIO0 to GPIO63 ([`LAST_PAD`]). [`Pad::new`] is the only way
 /// to build one, so every pad [`pin_routing`] takes has a field in the pin-mux words.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Pad(u32);
 
 impl Pad {
@@ -165,7 +167,7 @@ impl Pad {
 
 /// **The two pads a board wires to its left and right outputs**, two different pads.
 /// [`StereoPads::new`] and [`VISIONFIVE_2_JACK`] are the only ways to get one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StereoPads {
     // The pad the left output drives.
     left: Pad,
@@ -207,14 +209,37 @@ pub const VISIONFIVE_2_JACK: StereoPads = StereoPads {
     right: Pad(34),
 };
 
-/// The one check every divider passes: 1 to [`MAXIMUM_DIVIDER`].
-const fn check_divider(divider: u32) -> Result<(), DividerError> {
-    if divider == 0 {
-        Err(DividerError::Zero)
-    } else if divider > MAXIMUM_DIVIDER {
-        Err(DividerError::AboveMaximum)
-    } else {
-        Ok(())
+/// **A divider the control word can hold**: 1 to [`MAXIMUM_DIVIDER`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Divider(u32);
+
+impl Divider {
+    /// The divider `divider`.
+    ///
+    /// ```
+    /// use jh7110_audio_output::converter::{Divider, DividerError};
+    ///
+    /// assert_eq!(Divider::new(513), Err(DividerError::AboveMaximum));
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// - [`DividerError::Zero`] for a divider of 0.
+    /// - [`DividerError::AboveMaximum`] for a divider past [`MAXIMUM_DIVIDER`].
+    pub const fn new(divider: u32) -> Result<Self, DividerError> {
+        if divider == 0 {
+            Err(DividerError::Zero)
+        } else if divider > MAXIMUM_DIVIDER {
+            Err(DividerError::AboveMaximum)
+        } else {
+            Ok(Self(divider))
+        }
+    }
+
+    /// The divider's number, from 1 to [`MAXIMUM_DIVIDER`].
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
     }
 }
 
@@ -223,58 +248,68 @@ const fn check_divider(divider: u32) -> Result<(), DividerError> {
 ///
 /// [`DutyCycle::Center`] gives the word Linux's driver writes.
 ///
-/// # Errors
+/// ```
+/// use jh7110_audio_output::converter::{control_word, Divider, DutyCycle};
 ///
-/// - [`DividerError::Zero`] for a divider of 0.
-/// - [`DividerError::AboveMaximum`] for a divider past [`MAXIMUM_DIVIDER`].
-pub const fn control_word(divider: u32, duty: DutyCycle) -> Result<u32, DividerError> {
-    if let Err(error) = check_divider(divider) {
-        return Err(error);
-    }
-    Ok(CONTROL_ENABLE
+/// assert_eq!(control_word(Divider::new(1).unwrap(), DutyCycle::Center), 0x4009);
+/// ```
+#[must_use]
+pub const fn control_word(divider: Divider, duty: DutyCycle) -> u32 {
+    CONTROL_ENABLE
         | (duty as u32) << CONTROL_DUTY_CYCLE_SHIFT
-        | (divider - 1) << CONTROL_DIVIDER_SHIFT
-        | CONTROL_INVERT_MOST_SIGNIFICANT_BIT)
+        | (divider.0 - 1) << CONTROL_DIVIDER_SHIFT
+        | CONTROL_INVERT_MOST_SIGNIFICANT_BIT
 }
 
 /// **The sample rate `core_hertz` gives at `divider`**, rounded to the nearest hertz (halves
 /// round up), which is the rate the driver reports to its client. It does not overflow for any
 /// `core_hertz`.
 ///
-/// # Errors
+/// ```
+/// use jh7110_audio_output::converter::{sample_rate_hertz, Divider};
 ///
-/// - [`DividerError::Zero`] for a divider of 0.
-/// - [`DividerError::AboveMaximum`] for a divider past [`MAXIMUM_DIVIDER`].
-pub const fn sample_rate_hertz(core_hertz: u64, divider: u32) -> Result<u64, DividerError> {
-    if let Err(error) = check_divider(divider) {
-        return Err(error);
-    }
-    let clocks = PERIOD_CLOCKS * divider as u64;
+/// assert_eq!(sample_rate_hertz(12_288_000, Divider::new(1).unwrap()), 48_000);
+/// ```
+#[must_use]
+pub const fn sample_rate_hertz(core_hertz: u64, divider: Divider) -> u64 {
+    let clocks = PERIOD_CLOCKS * divider.0 as u64;
     let quotient = core_hertz / clocks;
     let remainder = core_hertz % clocks;
     // Rounding half up, without the sum that would overflow near `u64::MAX`.
     if remainder >= clocks - clocks / 2 {
-        Ok(quotient + 1)
+        quotient + 1
     } else {
-        Ok(quotient)
+        quotient
     }
 }
 
 /// **The divider whose rate is nearest `wanted_hertz`**, from 1 to [`MAXIMUM_DIVIDER`]; the lower
 /// divider on a tie. A driver asked for a rate the clocks cannot give sets this one.
+///
+/// ```
+/// use jh7110_audio_output::converter::{
+///     control_word, core_clock_hertz, nearest_divider, sample_rate_hertz, DividerError, DutyCycle,
+/// };
+///
+/// # fn main() -> Result<(), DividerError> {
+/// let core = core_clock_hertz(1_188_000_000, 8, 12)?;
+/// let divider = nearest_divider(core, 48_000);
+/// assert_eq!(sample_rate_hertz(core, divider), 48_340);
+/// assert_eq!(control_word(divider, DutyCycle::Center), 0x4009);
+/// # Ok(())
+/// # }
+/// ```
 #[must_use]
-pub const fn nearest_divider(core_hertz: u64, wanted_hertz: u64) -> u32 {
-    let mut best = 1;
+pub const fn nearest_divider(core_hertz: u64, wanted_hertz: u64) -> Divider {
+    let mut best = Divider(1);
     let mut best_error = u64::MAX;
     let mut divider = 1;
     while divider <= MAXIMUM_DIVIDER {
-        // Every divider from 1 to MAXIMUM_DIVIDER is valid, so the rate is always there.
-        if let Ok(rate) = sample_rate_hertz(core_hertz, divider) {
-            let error = rate.abs_diff(wanted_hertz);
-            if error < best_error {
-                best = divider;
-                best_error = error;
-            }
+        let rate = sample_rate_hertz(core_hertz, Divider(divider));
+        let error = rate.abs_diff(wanted_hertz);
+        if error < best_error {
+            best = Divider(divider);
+            best_error = error;
         }
         divider += 1;
     }
@@ -284,22 +319,37 @@ pub const fn nearest_divider(core_hertz: u64, wanted_hertz: u64) -> u32 {
 /// **The core clock's rate**, from the rate of phase-locked loop (PLL) 2 and the two dividers between it and the
 /// converter: `clk_audio_root` (system clock word `0x40`, the manual's table 2-66, divider 2 to 8)
 /// and `clk_u0_pwmdac_core` (word `0x278`, table 2-208, divider 12 to 256). Each divider is the
-/// word's bits 23:0. `None` for a divider of 0.
-#[must_use]
+/// word's bits 23:0.
+///
+/// ```
+/// use jh7110_audio_output::converter::core_clock_hertz;
+///
+/// assert_eq!(core_clock_hertz(1_188_000_000, 8, 12), Ok(12_375_000));
+/// ```
+///
+/// # Errors
+///
+/// - [`DividerError::Zero`] for a divider of 0.
 pub const fn core_clock_hertz(
     phase_locked_loop_2_hertz: u64,
     audio_root_divider: u32,
     core_divider: u32,
-) -> Option<u64> {
+) -> Result<u64, DividerError> {
     if audio_root_divider == 0 || core_divider == 0 {
-        return None;
+        return Err(DividerError::Zero);
     }
-    Some(phase_locked_loop_2_hertz / audio_root_divider as u64 / core_divider as u64)
+    Ok(phase_locked_loop_2_hertz / audio_root_divider as u64 / core_divider as u64)
 }
 
 /// **One stereo frame as the port takes it**: `left` in bits 15:0 and `right` in 31:16, which is
 /// how two interleaved signed 16-bit little-endian samples read as one little-endian word. Which
 /// half the converter plays on the left is a bench question.
+///
+/// ```
+/// use jh7110_audio_output::converter::stereo_word;
+///
+/// assert_eq!(stereo_word(1, -1), 0xffff_0001);
+/// ```
 #[must_use]
 pub const fn stereo_word(left: i16, right: i16) -> u32 {
     (left as u16 as u32) | (right as u16 as u32) << 16
@@ -319,28 +369,53 @@ pub const PIN_MULTIPLEXER_BASE_PHYSICAL_ADDRESS: u64 = 0x1304_0000;
 /// `0x20`, GPIO32 to GPIO35) shows the layout. Index 0 drives the pad always, as the manual's
 /// "Configuring for Output" example writes it.
 #[doc(alias = "sys_iomux_gpo_doen_cfg")]
-pub const PIN_OUTPUT_ENABLE: usize = 0x00;
+pub const PIN_OUTPUT_ENABLE: u32 = 0x00;
 
 /// The first output-select word, `FMUX 16`: four pads a word, one byte each, a seven-bit output
 /// signal index in the low bits of its byte. The manual's table 2-603 (`FMUX 24`, offset `0x60`,
 /// GPIO32 to GPIO35) shows the layout.
 #[doc(alias = "sys_iomux_gpo_dout_cfg")]
-pub const PIN_OUTPUT_SELECT: usize = 0x40;
+pub const PIN_OUTPUT_SELECT: u32 = 0x40;
 
 /// One read-modify-write of a 32-bit pin-mux word: the word at `offset` keeps every bit outside
 /// `mask` and takes `value` inside it. The other pads of the word belong to other devices.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FieldStore {
-    /// Byte offset in the pin-mux window.
-    pub offset: usize,
-    /// The field's bits.
-    pub mask: u32,
-    /// The field's new value, already shifted into place.
-    pub value: u32,
+    // Byte offset in the pin-mux window.
+    offset: u32,
+    // The field's bits.
+    mask: u32,
+    // The field's new value, already shifted into place.
+    value: u32,
 }
 
 impl FieldStore {
+    /// Byte offset in the pin-mux window.
+    #[must_use]
+    pub const fn offset(self) -> u32 {
+        self.offset
+    }
+
+    /// The field's bits.
+    #[must_use]
+    pub const fn mask(self) -> u32 {
+        self.mask
+    }
+
+    /// The field's new value, already shifted into place.
+    #[must_use]
+    pub const fn value(self) -> u32 {
+        self.value
+    }
+
     /// The word `old` with this store applied.
+    ///
+    /// ```
+    /// use jh7110_audio_output::converter::{pin_routing, VISIONFIVE_2_JACK};
+    ///
+    /// let [left, ..] = pin_routing(VISIONFIVE_2_JACK);
+    /// assert_eq!(left.apply(0), 28 << 8);
+    /// ```
     #[must_use]
     pub const fn apply(self, old: u32) -> u32 {
         (old & !self.mask) | (self.value & self.mask)
@@ -351,7 +426,7 @@ impl FieldStore {
 const fn select(pad: Pad, signal: u32) -> FieldStore {
     let shift = (pad.0 % 4) * 8;
     FieldStore {
-        offset: PIN_OUTPUT_SELECT + 4 * (pad.0 / 4) as usize,
+        offset: PIN_OUTPUT_SELECT + 4 * (pad.0 / 4),
         mask: 0x7f << shift,
         value: signal << shift,
     }
@@ -361,7 +436,7 @@ const fn select(pad: Pad, signal: u32) -> FieldStore {
 const fn drive(pad: Pad) -> FieldStore {
     let shift = (pad.0 % 4) * 8;
     FieldStore {
-        offset: PIN_OUTPUT_ENABLE + 4 * (pad.0 / 4) as usize,
+        offset: PIN_OUTPUT_ENABLE + 4 * (pad.0 / 4),
         mask: 0x3f << shift,
         value: 0,
     }
@@ -371,6 +446,12 @@ const fn drive(pad: Pad) -> FieldStore {
 /// first, then each pad driven, so a pad never drives the signal it held before.
 ///
 /// For the `VisionFive` 2's jack, pass [`VISIONFIVE_2_JACK`].
+///
+/// ```
+/// use jh7110_audio_output::converter::{pin_routing, VISIONFIVE_2_JACK};
+///
+/// assert_eq!(pin_routing(VISIONFIVE_2_JACK)[0].offset(), 0x60);
+/// ```
 #[must_use]
 pub const fn pin_routing(pads: StereoPads) -> [FieldStore; 4] {
     [
@@ -388,9 +469,14 @@ mod tests {
     /// PLL2's rate under Linux's only preset, 1,188 megahertz.
     const PHASE_LOCKED_LOOP_2_HERTZ: u64 = 1_188_000_000;
 
+    /// The divider `number`, which the test knows to be in range.
+    fn divider(number: u32) -> Divider {
+        Divider::new(number).unwrap()
+    }
+
     #[test]
     fn control_word_sets_each_field() {
-        let word = control_word(1, DutyCycle::Center).unwrap();
+        let word = control_word(divider(1), DutyCycle::Center);
         assert_eq!(word & CONTROL_ENABLE, CONTROL_ENABLE);
         assert_eq!(word & CONTROL_TEN_BIT_WIDTH, 0);
         assert_eq!((word >> CONTROL_DUTY_CYCLE_SHIFT) & 0b11, 2);
@@ -400,50 +486,36 @@ mod tests {
         assert_eq!((word >> CONTROL_LEFT_SHIFT_SHIFT) & 0b111, 0);
         assert_eq!(word, 0x4009);
         assert_eq!(
-            (control_word(MAXIMUM_DIVIDER, DutyCycle::Center).unwrap() >> CONTROL_DIVIDER_SHIFT)
+            (control_word(divider(MAXIMUM_DIVIDER), DutyCycle::Center) >> CONTROL_DIVIDER_SHIFT)
                 & 0x1ff,
             0x1ff
         );
     }
 
     #[test]
-    fn control_word_checks_the_divider() {
-        let center = DutyCycle::Center;
-        assert_eq!(control_word(0, center), Err(DividerError::Zero));
-        assert_eq!(control_word(1, center), Ok(0x4009));
-        assert!(control_word(512, center).is_ok());
-        assert_eq!(control_word(513, center), Err(DividerError::AboveMaximum));
-        assert_eq!(
-            control_word(u32::MAX, center),
-            Err(DividerError::AboveMaximum)
-        );
+    fn a_divider_is_one_to_the_maximum() {
+        assert_eq!(Divider::new(0), Err(DividerError::Zero));
+        assert_eq!(Divider::new(1).map(Divider::get), Ok(1));
+        assert_eq!(Divider::new(512).map(Divider::get), Ok(512));
+        assert_eq!(Divider::new(513), Err(DividerError::AboveMaximum));
+        assert_eq!(Divider::new(u32::MAX), Err(DividerError::AboveMaximum));
     }
 
     #[test]
     fn control_word_places_the_duty_cycle() {
-        assert_eq!(control_word(1, DutyCycle::Left), Ok(0x4001));
-        assert_eq!(control_word(1, DutyCycle::Right), Ok(0x4005));
-        assert_eq!(control_word(1, DutyCycle::Center), Ok(0x4009));
-        assert_eq!(control_word(0, DutyCycle::Left), Err(DividerError::Zero));
-    }
-
-    #[test]
-    fn sample_rate_checks_the_divider() {
-        assert_eq!(sample_rate_hertz(12_288_000, 0), Err(DividerError::Zero));
-        assert_eq!(sample_rate_hertz(12_288_000, 1), Ok(48_000));
-        assert_eq!(sample_rate_hertz(12_288_000, 512), Ok(94));
-        assert_eq!(
-            sample_rate_hertz(12_288_000, 513),
-            Err(DividerError::AboveMaximum)
-        );
+        assert_eq!(control_word(divider(1), DutyCycle::Left), 0x4001);
+        assert_eq!(control_word(divider(1), DutyCycle::Right), 0x4005);
+        assert_eq!(control_word(divider(1), DutyCycle::Center), 0x4009);
     }
 
     #[test]
     fn sample_rate_does_not_overflow() {
-        assert_eq!(sample_rate_hertz(u64::MAX, 1), Ok(u64::MAX / 256 + 1));
+        assert_eq!(sample_rate_hertz(12_288_000, divider(1)), 48_000);
+        assert_eq!(sample_rate_hertz(12_288_000, divider(512)), 94);
+        assert_eq!(sample_rate_hertz(u64::MAX, divider(1)), u64::MAX / 256 + 1);
         assert_eq!(
-            sample_rate_hertz(u64::MAX, 512),
-            Ok(u64::MAX / (256 * 512) + 1)
+            sample_rate_hertz(u64::MAX, divider(512)),
+            u64::MAX / (256 * 512) + 1
         );
     }
 
@@ -461,12 +533,12 @@ mod tests {
             12_375_000,
             1_188_000_000,
         ] {
-            for divider in [1, 2, 3, 4, 7, 100, 512] {
-                let clocks = PERIOD_CLOCKS * u64::from(divider);
+            for number in [1, 2, 3, 4, 7, 100, 512] {
+                let clocks = PERIOD_CLOCKS * u64::from(number);
                 assert_eq!(
-                    sample_rate_hertz(core, divider),
-                    Ok((core + clocks / 2) / clocks),
-                    "core {core} divider {divider}"
+                    sample_rate_hertz(core, divider(number)),
+                    (core + clocks / 2) / clocks,
+                    "core {core} divider {number}"
                 );
             }
         }
@@ -498,10 +570,10 @@ mod tests {
         // PLL2 at 1,188 megahertz, divided by 8 and 12, is 12.375 MHz; over 256 that is 48,339.84 Hz.
         let core = core_clock_hertz(PHASE_LOCKED_LOOP_2_HERTZ, 8, 12).unwrap();
         assert_eq!(core, 12_375_000);
-        assert_eq!(nearest_divider(core, 48_000), 1);
-        assert_eq!(sample_rate_hertz(core, 1), Ok(48_340));
+        assert_eq!(nearest_divider(core, 48_000), divider(1));
+        assert_eq!(sample_rate_hertz(core, divider(1)), 48_340);
         // Within 1 percent of 48 kHz.
-        assert!(sample_rate_hertz(core, 1).unwrap().abs_diff(48_000) * 100 < 48_000);
+        assert!(sample_rate_hertz(core, divider(1)).abs_diff(48_000) * 100 < 48_000);
     }
 
     #[test]
@@ -509,8 +581,8 @@ mod tests {
         // The same PLL2 with the audio root left at its manual default of 2: four times the core
         // rate, so a divider of 4 gives the same sample rate.
         let core = core_clock_hertz(PHASE_LOCKED_LOOP_2_HERTZ, 2, 12).unwrap();
-        assert_eq!(nearest_divider(core, 48_000), 4);
-        assert_eq!(sample_rate_hertz(core, 4), Ok(48_340));
+        assert_eq!(nearest_divider(core, 48_000), divider(4));
+        assert_eq!(sample_rate_hertz(core, divider(4)), 48_340);
     }
 
     #[test]
@@ -518,15 +590,35 @@ mod tests {
         for wanted in [8_000, 11_025, 22_050, 44_100, 48_000, 96_000, 192_000] {
             let core = 12_288_000;
             let chosen = nearest_divider(core, wanted);
-            let error = sample_rate_hertz(core, chosen).unwrap().abs_diff(wanted);
-            for divider in 1..=MAXIMUM_DIVIDER {
-                assert!(sample_rate_hertz(core, divider).unwrap().abs_diff(wanted) >= error);
+            let error = sample_rate_hertz(core, chosen).abs_diff(wanted);
+            for number in 1..=MAXIMUM_DIVIDER {
+                assert!(sample_rate_hertz(core, divider(number)).abs_diff(wanted) >= error);
             }
         }
-        assert_eq!(nearest_divider(12_288_000, 48_000), 1);
+        assert_eq!(nearest_divider(12_288_000, 48_000), divider(1));
         // 36,255 Hz lies halfway between dividers 1 (48,340 Hz) and 2 (24,170 Hz): the lower wins.
-        assert_eq!(nearest_divider(12_375_000, 36_255), 1);
-        assert_eq!(core_clock_hertz(1, 0, 12), None);
+        assert_eq!(nearest_divider(12_375_000, 36_255), divider(1));
+    }
+
+    #[test]
+    fn a_clock_divider_of_zero_is_refused() {
+        assert_eq!(core_clock_hertz(1, 0, 12), Err(DividerError::Zero));
+        assert_eq!(core_clock_hertz(1, 8, 0), Err(DividerError::Zero));
+        assert_eq!(
+            core_clock_hertz(PHASE_LOCKED_LOOP_2_HERTZ, 8, 12),
+            Ok(12_375_000)
+        );
+    }
+
+    #[test]
+    fn the_value_types_are_ordered_and_hash() {
+        fn ordered_and_hash<T: Copy + Ord + core::hash::Hash>() {}
+        fn hash<T: Copy + core::hash::Hash>() {}
+        ordered_and_hash::<Divider>();
+        ordered_and_hash::<DutyCycle>();
+        ordered_and_hash::<Pad>();
+        hash::<StereoPads>();
+        hash::<FieldStore>();
     }
 
     #[test]
@@ -543,16 +635,19 @@ mod tests {
         let [left, right, left_enable, right_enable] = pin_routing(VISIONFIVE_2_JACK);
         // The manual's table 2-603: GPIO33 is bits 14:8 and GPIO34 bits 22:16 of FMUX 24 at 0x60.
         assert_eq!(
-            (left.offset, left.mask, left.value),
+            (left.offset(), left.mask(), left.value()),
             (0x60, 0x7f00, 28 << 8)
         );
         assert_eq!(
-            (right.offset, right.mask, right.value),
+            (right.offset(), right.mask(), right.value()),
             (0x60, 0x7f_0000, 29 << 16)
         );
         // Table 2-587: bits 13:8 and 21:16 of FMUX 8 at 0x20.
-        assert_eq!((left_enable.offset, left_enable.mask), (0x20, 0x3f00));
-        assert_eq!((right_enable.offset, right_enable.mask), (0x20, 0x3f_0000));
+        assert_eq!((left_enable.offset(), left_enable.mask()), (0x20, 0x3f00));
+        assert_eq!(
+            (right_enable.offset(), right_enable.mask()),
+            (0x20, 0x3f_0000)
+        );
         // The manual's reset value of FMUX 24 keeps its GPIO35 byte.
         let word = right.apply(left.apply(0x0d00_0000));
         assert_eq!(word, 0x0d1d_1c00);
@@ -588,7 +683,7 @@ mod tests {
     fn routing_at_the_first_and_last_pads_stays_in_the_window() {
         let pads = StereoPads::new(Pad::new(0).unwrap(), Pad::new(LAST_PAD).unwrap()).unwrap();
         let stores = pin_routing(pads);
-        let triples = stores.map(|store| (store.offset, store.mask, store.value));
+        let triples = stores.map(|store| (store.offset(), store.mask(), store.value()));
         assert_eq!(
             triples,
             [
