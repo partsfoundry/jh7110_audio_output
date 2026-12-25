@@ -15,6 +15,7 @@ sentence beside it.
 - Take the channel as an argument of `LoopingChain::start` and `LoopingChain::stop`, so a driver that shares the engine can pass a channel other than `CHANNEL`.
 - Derive `Hash` on `Channel`, `Descriptor` and `LoopingChain`, and order `Channel`, so a caller can use them as keys.
 - Split `ChainError::BlockSize`, `NotAligned` and `OutsideRegion` into `ZeroBlockFrames`, `TooManyBlockFrames`, `DescriptorsNotAligned`, `RingNotAligned`, `DescriptorsOutsideRegion` and `RingOutsideRegion`, so an error names the one cause to fix.
+- Add `ChainLayout`, take it in `LoopingChain::new`, and add `ChainError::MissingRegionBase`, `MissingRegionSize`, `MissingDescriptors`, `MissingRing`, `MissingBlockFrames` and `MissingBlocks`, so a layout names what six bare numbers could swap and an error names the value left out.
 
 ## 0.1.0-pre.2
 

@@ -32,7 +32,7 @@ use jh7110_audio_output::converter::{
     control_word, core_clock_hertz, nearest_divider, pin_routing, sample_rate_hertz, Divider,
     DividerError, DutyCycle, Pad, PadError, StereoPads, VISIONFIVE_2_JACK,
 };
-use jh7110_audio_output::direct_memory_access::{ChainError, LoopingChain};
+use jh7110_audio_output::direct_memory_access::{ChainError, ChainLayout, LoopingChain};
 
 // Phase-locked loop 2 at 1,188 megahertz, divided by 8 and by 12, clocks the converter.
 let core = core_clock_hertz(1_188_000_000, 8, 12).unwrap();
@@ -51,14 +51,21 @@ assert_eq!(StereoPads::new(left, left), Err(PadError::Same));
 
 // A 64 KiB DMA region: the descriptors at its start, the ring 4 KiB in.
 let region = 0x8000_0000;
-let chain = LoopingChain::new(region, 0x1_0000, region, region + 0x1000, 960, 8).unwrap();
+let layout = ChainLayout::new()
+    .with_region_base_physical_address(region)
+    .with_region_size_bytes(0x1_0000)
+    .with_descriptors_physical_address(region)
+    .with_ring_physical_address(region + 0x1000)
+    .with_block_frames(960)
+    .with_blocks(8);
+let chain = LoopingChain::new(layout).unwrap();
 assert_eq!(chain.block_physical_address(1), Some(region + 0x1000 + 960 * 4));
 // The chain's last descriptor links back to its first.
 assert_eq!(chain.descriptor(7).unwrap().words()[3], region);
 
 // A ring that runs past the region is refused, so the engine never reads outside it.
 assert_eq!(
-    LoopingChain::new(region, 0x1_0000, region, region + 0xf000, 960, 8),
+    LoopingChain::new(layout.with_ring_physical_address(region + 0xf000)),
     Err(ChainError::RingOutsideRegion),
 );
 ```
