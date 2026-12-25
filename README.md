@@ -59,7 +59,7 @@ assert_eq!(chain.descriptor(7).unwrap().words()[3], region);
 // A ring that runs past the region is refused, so the engine never reads outside it.
 assert_eq!(
     LoopingChain::new(region, 0x1_0000, region, region + 0xf000, 960, 8),
-    Err(ChainError::OutsideRegion),
+    Err(ChainError::RingOutsideRegion),
 );
 ```
 

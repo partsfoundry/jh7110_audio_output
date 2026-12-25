@@ -384,12 +384,18 @@ pub(crate) const fn region_contains(
 pub enum ChainError {
     /// Fewer than two blocks: the engine would replay the block the driver is refilling.
     TooFewBlocks,
-    /// A block of no frames, or more than [`MAXIMUM_BLOCK_ITEMS`].
-    BlockSize,
-    /// The descriptors are not 64-byte aligned, or the ring not 4-byte aligned.
-    NotAligned,
-    /// The descriptors or the ring leave the DMA region.
-    OutsideRegion,
+    /// A block of no frames.
+    ZeroBlockFrames,
+    /// A block of more frames than [`MAXIMUM_BLOCK_ITEMS`].
+    TooManyBlockFrames,
+    /// The descriptors are not 64-byte aligned.
+    DescriptorsNotAligned,
+    /// The ring is not 4-byte aligned.
+    RingNotAligned,
+    /// The descriptors leave the DMA region.
+    DescriptorsOutsideRegion,
+    /// The ring leaves the DMA region.
+    RingOutsideRegion,
     /// The descriptors and the ring overlap.
     Overlap,
 }
@@ -398,11 +404,12 @@ impl core::fmt::Display for ChainError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
             Self::TooFewBlocks => "a looping chain needs at least 2 blocks",
-            Self::BlockSize => "a block holds no frames or more than the engine's maximum items",
-            Self::NotAligned => {
-                "the descriptors are not 64-byte aligned or the ring is not 4-byte aligned"
-            }
-            Self::OutsideRegion => "the descriptors or the ring leave the region",
+            Self::ZeroBlockFrames => "a block holds no frames",
+            Self::TooManyBlockFrames => "a block holds more frames than one descriptor moves",
+            Self::DescriptorsNotAligned => "the descriptors are not 64-byte aligned",
+            Self::RingNotAligned => "the ring is not 4-byte aligned",
+            Self::DescriptorsOutsideRegion => "the descriptors leave the region",
+            Self::RingOutsideRegion => "the ring leaves the region",
             Self::Overlap => "the descriptors and the ring overlap",
         })
     }
@@ -430,13 +437,15 @@ impl LoopingChain {
     ///
     /// # Errors
     ///
-    /// [`ChainError`] for the first rule the arguments break, in its variants' order:
+    /// [`ChainError`] names the first rule the chain breaks, in its variants' order:
     ///
     /// - [`ChainError::TooFewBlocks`] for fewer than two blocks.
-    /// - [`ChainError::BlockSize`] for a block of no frames or past [`MAXIMUM_BLOCK_ITEMS`].
-    /// - [`ChainError::NotAligned`] for descriptors off a 64-byte boundary or a ring off a 4-byte
-    ///   one.
-    /// - [`ChainError::OutsideRegion`] for descriptors or a ring that leave the region.
+    /// - [`ChainError::ZeroBlockFrames`] for a block of no frames.
+    /// - [`ChainError::TooManyBlockFrames`] for a block past [`MAXIMUM_BLOCK_ITEMS`].
+    /// - [`ChainError::DescriptorsNotAligned`] for descriptors off a 64-byte boundary.
+    /// - [`ChainError::RingNotAligned`] for a ring off a 4-byte boundary.
+    /// - [`ChainError::DescriptorsOutsideRegion`] for descriptors that leave the region.
+    /// - [`ChainError::RingOutsideRegion`] for a ring that leaves the region.
     /// - [`ChainError::Overlap`] for descriptors and a ring that overlap.
     pub fn new(
         region_base: u64,
@@ -449,11 +458,17 @@ impl LoopingChain {
         if blocks < 2 {
             return Err(ChainError::TooFewBlocks);
         }
-        if block_frames == 0 || block_frames > MAXIMUM_BLOCK_ITEMS {
-            return Err(ChainError::BlockSize);
+        if block_frames == 0 {
+            return Err(ChainError::ZeroBlockFrames);
         }
-        if !descriptors.is_multiple_of(DESCRIPTOR_BYTES) || !ring.is_multiple_of(4) {
-            return Err(ChainError::NotAligned);
+        if block_frames > MAXIMUM_BLOCK_ITEMS {
+            return Err(ChainError::TooManyBlockFrames);
+        }
+        if !descriptors.is_multiple_of(DESCRIPTOR_BYTES) {
+            return Err(ChainError::DescriptorsNotAligned);
+        }
+        if !ring.is_multiple_of(4) {
+            return Err(ChainError::RingNotAligned);
         }
         let descriptor_bytes = u64::from(blocks) * DESCRIPTOR_BYTES;
         let ring_bytes = u64::from(blocks) * u64::from(block_frames) * 4;
@@ -463,10 +478,11 @@ impl LoopingChain {
             || ring
                 .checked_add(ring_bytes)
                 .is_some_and(|end| end <= descriptors);
-        if !region_contains(region_base, region_size, descriptors, descriptor_bytes)
-            || !region_contains(region_base, region_size, ring, ring_bytes)
-        {
-            return Err(ChainError::OutsideRegion);
+        if !region_contains(region_base, region_size, descriptors, descriptor_bytes) {
+            return Err(ChainError::DescriptorsOutsideRegion);
+        }
+        if !region_contains(region_base, region_size, ring, ring_bytes) {
+            return Err(ChainError::RingOutsideRegion);
         }
         if !apart {
             return Err(ChainError::Overlap);
@@ -773,16 +789,28 @@ mod tests {
             "a looping chain needs at least 2 blocks"
         );
         assert_eq!(
-            ChainError::BlockSize.to_string(),
-            "a block holds no frames or more than the engine's maximum items"
+            ChainError::ZeroBlockFrames.to_string(),
+            "a block holds no frames"
         );
         assert_eq!(
-            ChainError::NotAligned.to_string(),
-            "the descriptors are not 64-byte aligned or the ring is not 4-byte aligned"
+            ChainError::TooManyBlockFrames.to_string(),
+            "a block holds more frames than one descriptor moves"
         );
         assert_eq!(
-            ChainError::OutsideRegion.to_string(),
-            "the descriptors or the ring leave the region"
+            ChainError::DescriptorsNotAligned.to_string(),
+            "the descriptors are not 64-byte aligned"
+        );
+        assert_eq!(
+            ChainError::RingNotAligned.to_string(),
+            "the ring is not 4-byte aligned"
+        );
+        assert_eq!(
+            ChainError::DescriptorsOutsideRegion.to_string(),
+            "the descriptors leave the region"
+        );
+        assert_eq!(
+            ChainError::RingOutsideRegion.to_string(),
+            "the ring leaves the region"
         );
         assert_eq!(
             ChainError::Overlap.to_string(),
@@ -901,36 +929,47 @@ mod tests {
         );
         assert_eq!(
             new(REGION, REGION + 0x1000, 0, 2),
-            Err(ChainError::BlockSize)
+            Err(ChainError::ZeroBlockFrames)
         );
         assert_eq!(
             new(REGION, REGION + 0x1000, 65_537, 2),
-            Err(ChainError::BlockSize)
+            Err(ChainError::TooManyBlockFrames)
+        );
+        // The most frames one descriptor moves is not too many: the ring is too long for this
+        // region.
+        assert_eq!(
+            new(REGION, REGION + 0x1000, 65_536, 2),
+            Err(ChainError::RingOutsideRegion)
         );
         assert_eq!(
             new(REGION + 8, REGION + 0x1000, 960, 2),
-            Err(ChainError::NotAligned)
+            Err(ChainError::DescriptorsNotAligned)
         );
         assert_eq!(
             new(REGION, REGION + 0x1002, 960, 2),
-            Err(ChainError::NotAligned)
+            Err(ChainError::RingNotAligned)
+        );
+        // Both misaligned: the descriptors are named first.
+        assert_eq!(
+            new(REGION + 8, REGION + 0x1002, 960, 2),
+            Err(ChainError::DescriptorsNotAligned)
         );
         // Overlapping: the ring starts inside the descriptors.
         assert_eq!(new(REGION, REGION + 64, 960, 2), Err(ChainError::Overlap));
         // Outside the region and overlapping: the range fault comes first.
         assert_eq!(
             new(REGION + REGION_BYTES, REGION + REGION_BYTES + 64, 960, 2),
-            Err(ChainError::OutsideRegion)
+            Err(ChainError::DescriptorsOutsideRegion)
         );
         // The ring runs past the region's end.
         assert_eq!(
             new(REGION, REGION + REGION_BYTES - 4, 960, 2),
-            Err(ChainError::OutsideRegion)
+            Err(ChainError::RingOutsideRegion)
         );
         // Before the region.
         assert_eq!(
             new(REGION - 0x1000, REGION, 960, 2),
-            Err(ChainError::OutsideRegion)
+            Err(ChainError::DescriptorsOutsideRegion)
         );
         // The ring first, then the descriptors, is fine.
         assert!(new(REGION + 0x1_0000, REGION, 960, 8).is_ok());
