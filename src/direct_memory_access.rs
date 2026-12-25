@@ -56,7 +56,7 @@ pub const MAXIMUM_BLOCK_ITEMS: u32 = 65_536;
 
 /// **The global configuration register**, offset `0x10`, Zephyr's `DMA_DW_AXI_CFGREG`.
 #[doc(alias = "DMA_DW_AXI_CFGREG")]
-pub const CONFIGURATION: usize = 0x10;
+pub const CONFIGURATION: u32 = 0x10;
 /// Bit 0 of [`CONFIGURATION`]: the engine runs. Zephyr's `DMA_DW_AXI_CFG_EN`.
 #[doc(alias = "DMA_DW_AXI_CFG_EN")]
 pub const CONFIGURATION_ENABLE: u64 = 1;
@@ -67,11 +67,11 @@ pub const CONFIGURATION_INTERRUPT_ENABLE: u64 = 1 << 1;
 /// **The channel enable register**, offset `0x18`, Zephyr's `DMA_DW_AXI_CHENREG`. Bit `n` enables
 /// channel `n`; a store changes bit `n` only if bit `8 + n`, its write enable, is set too.
 #[doc(alias = "DMA_DW_AXI_CHENREG")]
-pub const CHANNEL_ENABLE: usize = 0x18;
+pub const CHANNEL_ENABLE: u32 = 0x18;
 
 /// **The engine's reset register**, offset `0x58`, Zephyr's `DMA_DW_AXI_RESETREG`.
 #[doc(alias = "DMA_DW_AXI_RESETREG")]
-pub const RESET: usize = 0x58;
+pub const RESET: u32 = 0x58;
 
 /// The value for [`CHANNEL_ENABLE`] that enables `channel`: its bit and its write-enable bit.
 /// Zephyr's `CH_EN`.
@@ -103,22 +103,22 @@ pub const IDLE_WAIT_MICROSECONDS: u64 = 50_000;
 
 /// The first channel's registers start at `0x100`, and each channel's at `0x100` past the one
 /// before. Zephyr's `DMA_DW_AXI_CHAN_OFFSET`.
-const fn channel_register(channel: Channel, offset: usize) -> usize {
-    0x100 + 0x100 * channel.0 as usize + offset
+const fn channel_register(channel: Channel, offset: u32) -> u32 {
+    0x100 + 0x100 * channel.0 + offset
 }
 
 /// **`channel`'s source address**, Linux's `CH_SAR` at channel offset `0x000`: the address the
 /// engine reads its next item from, which moves through a block as the engine reads it.
 #[doc(alias = "CH_SAR")]
 #[must_use]
-pub const fn channel_source_physical_address(channel: Channel) -> usize {
+pub const fn channel_source_physical_address(channel: Channel) -> u32 {
     channel_register(channel, 0x000)
 }
 
 /// **`channel`'s configuration word**, Zephyr's `DMA_DW_AXI_CH_CFG`, 64 bits.
 #[doc(alias = "DMA_DW_AXI_CH_CFG")]
 #[must_use]
-pub const fn channel_configuration(channel: Channel) -> usize {
+pub const fn channel_configuration(channel: Channel) -> u32 {
     channel_register(channel, 0x20)
 }
 
@@ -126,7 +126,7 @@ pub const fn channel_configuration(channel: Channel) -> usize {
 /// descriptor from.
 #[doc(alias = "DMA_DW_AXI_CH_LLP")]
 #[must_use]
-pub const fn channel_link_pointer(channel: Channel) -> usize {
+pub const fn channel_link_pointer(channel: Channel) -> u32 {
     channel_register(channel, 0x28)
 }
 
@@ -134,14 +134,14 @@ pub const fn channel_link_pointer(channel: Channel) -> usize {
 /// events the status register records.
 #[doc(alias = "DMA_DW_AXI_CH_INTSTATUS_ENABLEREG")]
 #[must_use]
-pub const fn channel_interrupt_status_enable(channel: Channel) -> usize {
+pub const fn channel_interrupt_status_enable(channel: Channel) -> u32 {
     channel_register(channel, 0x80)
 }
 
 /// **`channel`'s interrupt status**, Zephyr's `DMA_DW_AXI_CH_INTSTATUS`.
 #[doc(alias = "DMA_DW_AXI_CH_INTSTATUS")]
 #[must_use]
-pub const fn channel_interrupt_status(channel: Channel) -> usize {
+pub const fn channel_interrupt_status(channel: Channel) -> u32 {
     channel_register(channel, 0x88)
 }
 
@@ -149,7 +149,7 @@ pub const fn channel_interrupt_status(channel: Channel) -> usize {
 /// recorded events raise the interrupt line.
 #[doc(alias = "DMA_DW_AXI_CH_INTSIGNAL_ENABLEREG")]
 #[must_use]
-pub const fn channel_interrupt_signal_enable(channel: Channel) -> usize {
+pub const fn channel_interrupt_signal_enable(channel: Channel) -> u32 {
     channel_register(channel, 0x90)
 }
 
@@ -157,7 +157,7 @@ pub const fn channel_interrupt_signal_enable(channel: Channel) -> usize {
 /// status bit.
 #[doc(alias = "DMA_DW_AXI_CH_INTCLEARREG")]
 #[must_use]
-pub const fn channel_interrupt_clear(channel: Channel) -> usize {
+pub const fn channel_interrupt_clear(channel: Channel) -> u32 {
     channel_register(channel, 0x98)
 }
 
@@ -480,7 +480,7 @@ impl LoopingChain {
     /// then the channel enabled. Each is a byte offset from [`BASE_PHYSICAL_ADDRESS`] and a 64-bit
     /// value. The descriptors must already be in memory.
     #[must_use]
-    pub const fn start(&self) -> [(usize, u64); 6] {
+    pub const fn start(&self) -> [(u32, u64); 6] {
         let interrupts = INTERRUPT_BLOCK_DONE | INTERRUPT_ERRORS;
         [
             (
@@ -502,7 +502,7 @@ impl LoopingChain {
     /// client asked to stop, and then waits for [`channel_is_enabled`] to read
     /// false before it touches the ring or the descriptors.
     #[must_use]
-    pub const fn stop(&self) -> (usize, u64) {
+    pub const fn stop(&self) -> (u32, u64) {
         (CHANNEL_ENABLE, channel_disable(CHANNEL))
     }
 }

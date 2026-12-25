@@ -7,6 +7,15 @@ description = "Sound out of a StarFive JH7110's headphone jack, as pure logic: t
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/partsfoundry/jh7110_audio_output"
 readme = "README.md"
+documentation = "https://docs.rs/jh7110_audio_output"
+include = [
+    "/src/",
+    "/falsifications/",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE-MIT",
+    "/LICENSE-APACHE",
+]
 keywords = ["no-std", "jh7110", "audio", "dma", "risc-v"]
 categories = ["no-std", "no-std::no-alloc", "embedded", "hardware-support"]
 publish = false     # stays false until the release that publishes this crate

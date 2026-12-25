@@ -29,21 +29,22 @@ Pick the converter's divider for 48 kilohertz, then build the chain that loops o
 
 ```rust
 use jh7110_audio_output::converter::{
-    control_word, core_clock_hertz, nearest_divider, pin_routing, sample_rate_hertz, DutyCycle, Pad,
-    PadError, StereoPads, VISIONFIVE_2_JACK,
+    control_word, core_clock_hertz, nearest_divider, pin_routing, sample_rate_hertz, Divider,
+    DividerError, DutyCycle, Pad, PadError, StereoPads, VISIONFIVE_2_JACK,
 };
 use jh7110_audio_output::direct_memory_access::{ChainError, LoopingChain};
 
 // Phase-locked loop 2 at 1,188 megahertz, divided by 8 and by 12, clocks the converter.
 let core = core_clock_hertz(1_188_000_000, 8, 12).unwrap();
 let divider = nearest_divider(core, 48_000);
-assert_eq!(sample_rate_hertz(core, divider), Ok(48_340)); // the nearest the clocks give
-assert_eq!(control_word(divider, DutyCycle::Center), Ok(0x4009));
+assert_eq!(sample_rate_hertz(core, divider), 48_340); // the nearest the clocks give
+assert_eq!(control_word(divider, DutyCycle::Center), 0x4009);
+assert_eq!(Divider::new(0), Err(DividerError::Zero)); // the control word cannot hold 0
 
 // Route the two outputs to the VisionFive 2's jack; a pad past GPIO63, or one pad for both
 // outputs, is refused.
 let stores = pin_routing(VISIONFIVE_2_JACK);
-assert_eq!(stores[0].offset, 0x60);
+assert_eq!(stores[0].offset(), 0x60);
 assert_eq!(Pad::new(64), Err(PadError::PastLast));
 let left = VISIONFIVE_2_JACK.left();
 assert_eq!(StereoPads::new(left, left), Err(PadError::Same));
