@@ -25,17 +25,27 @@ pub const CHANNELS: u32 = 4;
 ///
 /// Every register offset and enable word is computed from one, so a number past the engine's
 /// four channels cannot shift out of range.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Channel(u32);
 
 impl Channel {
-    /// The channel numbered `index`, or `None` when `index` is [`CHANNELS`] or more.
-    #[must_use]
-    pub const fn new(index: u32) -> Option<Self> {
+    /// The channel numbered `index`.
+    ///
+    /// ```
+    /// use jh7110_audio_output::direct_memory_access::{Channel, ChannelError};
+    ///
+    /// assert_eq!(Channel::new(3).map(Channel::index), Ok(3));
+    /// assert_eq!(Channel::new(4), Err(ChannelError::PastChannels));
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// - [`ChannelError::PastChannels`] for an `index` of [`CHANNELS`] or more.
+    pub const fn new(index: u32) -> Result<Self, ChannelError> {
         if index < CHANNELS {
-            Some(Self(index))
+            Ok(Self(index))
         } else {
-            None
+            Err(ChannelError::PastChannels)
         }
     }
 
@@ -46,8 +56,29 @@ impl Channel {
     }
 }
 
-/// The channel the driver uses. The driver assumes it alone drives this engine, so any channel
-/// would do; channel 0 is the one every source's examples use.
+/// Why a number is not a channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ChannelError {
+    /// The number is [`CHANNELS`] or more.
+    PastChannels,
+}
+
+impl core::fmt::Display for ChannelError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::PastChannels => {
+                write!(f, "the engine's channels are numbered below {CHANNELS}")
+            }
+        }
+    }
+}
+
+impl core::error::Error for ChannelError {}
+
+/// The channel a driver with the engine to itself can pass to [`LoopingChain::start`] and
+/// [`LoopingChain::stop`]. Such a driver can use any channel; channel 0 is the one every source's
+/// examples use.
 pub const CHANNEL: Channel = Channel(0);
 
 /// The most items one descriptor moves: the `snps,block-size` property of Linux's `jh7110.dtsi`,
@@ -75,6 +106,13 @@ pub const RESET: u32 = 0x58;
 
 /// The value for [`CHANNEL_ENABLE`] that enables `channel`: its bit and its write-enable bit.
 /// Zephyr's `CH_EN`.
+///
+/// ```
+/// use jh7110_audio_output::direct_memory_access::{channel_enable, Channel};
+///
+/// let channel = Channel::new(1).unwrap();
+/// assert_eq!(channel_enable(channel), 0x202);
+/// ```
 #[doc(alias = "CH_EN")]
 #[must_use]
 pub const fn channel_enable(channel: Channel) -> u64 {
@@ -82,6 +120,13 @@ pub const fn channel_enable(channel: Channel) -> u64 {
 }
 
 /// The value for [`CHANNEL_ENABLE`] that disables `channel`: its write-enable bit alone.
+///
+/// ```
+/// use jh7110_audio_output::direct_memory_access::{channel_disable, Channel};
+///
+/// let channel = Channel::new(1).unwrap();
+/// assert_eq!(channel_disable(channel), 0x200);
+/// ```
 #[must_use]
 pub const fn channel_disable(channel: Channel) -> u64 {
     1 << (8 + channel.0)
@@ -91,6 +136,14 @@ pub const fn channel_disable(channel: Channel) -> u64 {
 /// engine clears once a disabled channel has finished its last burst and gone idle. Linux's
 /// `dma_chan_terminate_all` polls the same bit (`BIT(chan->id) << DMAC_CHAN_EN_SHIFT`, shift 0)
 /// after its disable store.
+///
+/// ```
+/// use jh7110_audio_output::direct_memory_access::{channel_is_enabled, Channel, CHANNEL};
+///
+/// let channel = Channel::new(1).unwrap();
+/// assert!(channel_is_enabled(0x101, CHANNEL));
+/// assert!(!channel_is_enabled(0x101, channel));
+/// ```
 #[must_use]
 pub const fn channel_is_enabled(channel_enable_word: u64, channel: Channel) -> bool {
     channel_enable_word & (1 << channel.0) != 0
@@ -109,6 +162,13 @@ const fn channel_register(channel: Channel, offset: u32) -> u32 {
 
 /// **`channel`'s source address**, Linux's `CH_SAR` at channel offset `0x000`: the address the
 /// engine reads its next item from, which moves through a block as the engine reads it.
+///
+/// ```
+/// use jh7110_audio_output::direct_memory_access::{channel_source_physical_address, Channel};
+///
+/// let channel = Channel::new(1).unwrap();
+/// assert_eq!(channel_source_physical_address(channel), 0x200);
+/// ```
 #[doc(alias = "CH_SAR")]
 #[must_use]
 pub const fn channel_source_physical_address(channel: Channel) -> u32 {
@@ -116,6 +176,13 @@ pub const fn channel_source_physical_address(channel: Channel) -> u32 {
 }
 
 /// **`channel`'s configuration word**, Zephyr's `DMA_DW_AXI_CH_CFG`, 64 bits.
+///
+/// ```
+/// use jh7110_audio_output::direct_memory_access::{channel_configuration, Channel};
+///
+/// let channel = Channel::new(1).unwrap();
+/// assert_eq!(channel_configuration(channel), 0x220);
+/// ```
 #[doc(alias = "DMA_DW_AXI_CH_CFG")]
 #[must_use]
 pub const fn channel_configuration(channel: Channel) -> u32 {
@@ -124,6 +191,13 @@ pub const fn channel_configuration(channel: Channel) -> u32 {
 
 /// **`channel`'s link pointer**, Zephyr's `DMA_DW_AXI_CH_LLP`: where the engine fetches the next
 /// descriptor from.
+///
+/// ```
+/// use jh7110_audio_output::direct_memory_access::{channel_link_pointer, Channel};
+///
+/// let channel = Channel::new(1).unwrap();
+/// assert_eq!(channel_link_pointer(channel), 0x228);
+/// ```
 #[doc(alias = "DMA_DW_AXI_CH_LLP")]
 #[must_use]
 pub const fn channel_link_pointer(channel: Channel) -> u32 {
@@ -132,6 +206,13 @@ pub const fn channel_link_pointer(channel: Channel) -> u32 {
 
 /// **`channel`'s interrupt status enable**, Zephyr's `DMA_DW_AXI_CH_INTSTATUS_ENABLEREG`: which
 /// events the status register records.
+///
+/// ```
+/// use jh7110_audio_output::direct_memory_access::{channel_interrupt_status_enable, Channel};
+///
+/// let channel = Channel::new(1).unwrap();
+/// assert_eq!(channel_interrupt_status_enable(channel), 0x280);
+/// ```
 #[doc(alias = "DMA_DW_AXI_CH_INTSTATUS_ENABLEREG")]
 #[must_use]
 pub const fn channel_interrupt_status_enable(channel: Channel) -> u32 {
@@ -139,6 +220,13 @@ pub const fn channel_interrupt_status_enable(channel: Channel) -> u32 {
 }
 
 /// **`channel`'s interrupt status**, Zephyr's `DMA_DW_AXI_CH_INTSTATUS`.
+///
+/// ```
+/// use jh7110_audio_output::direct_memory_access::{channel_interrupt_status, Channel};
+///
+/// let channel = Channel::new(1).unwrap();
+/// assert_eq!(channel_interrupt_status(channel), 0x288);
+/// ```
 #[doc(alias = "DMA_DW_AXI_CH_INTSTATUS")]
 #[must_use]
 pub const fn channel_interrupt_status(channel: Channel) -> u32 {
@@ -147,6 +235,13 @@ pub const fn channel_interrupt_status(channel: Channel) -> u32 {
 
 /// **`channel`'s interrupt signal enable**, Zephyr's `DMA_DW_AXI_CH_INTSIGNAL_ENABLEREG`: which
 /// recorded events raise the interrupt line.
+///
+/// ```
+/// use jh7110_audio_output::direct_memory_access::{channel_interrupt_signal_enable, Channel};
+///
+/// let channel = Channel::new(1).unwrap();
+/// assert_eq!(channel_interrupt_signal_enable(channel), 0x290);
+/// ```
 #[doc(alias = "DMA_DW_AXI_CH_INTSIGNAL_ENABLEREG")]
 #[must_use]
 pub const fn channel_interrupt_signal_enable(channel: Channel) -> u32 {
@@ -155,6 +250,13 @@ pub const fn channel_interrupt_signal_enable(channel: Channel) -> u32 {
 
 /// **`channel`'s interrupt clear**, Zephyr's `DMA_DW_AXI_CH_INTCLEARREG`: a set bit clears that
 /// status bit.
+///
+/// ```
+/// use jh7110_audio_output::direct_memory_access::{channel_interrupt_clear, Channel};
+///
+/// let channel = Channel::new(1).unwrap();
+/// assert_eq!(channel_interrupt_clear(channel), 0x298);
+/// ```
 #[doc(alias = "DMA_DW_AXI_CH_INTCLEARREG")]
 #[must_use]
 pub const fn channel_interrupt_clear(channel: Channel) -> u32 {
@@ -227,7 +329,7 @@ pub const DESCRIPTOR_CONTROL_OFFSET_BYTES: u64 = 32;
 ///
 /// Only [`LoopingChain::descriptor`] builds one, so its fields are those of a chain
 /// [`LoopingChain::new`] accepted: items from 1 to [`MAXIMUM_BLOCK_ITEMS`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Descriptor {
     // Physical address of the block's first frame.
     source: u64,
@@ -282,12 +384,18 @@ pub(crate) const fn region_contains(
 pub enum ChainError {
     /// Fewer than two blocks: the engine would replay the block the driver is refilling.
     TooFewBlocks,
-    /// A block of no frames, or more than [`MAXIMUM_BLOCK_ITEMS`].
-    BlockSize,
-    /// The descriptors are not 64-byte aligned, or the ring not 4-byte aligned.
-    NotAligned,
-    /// The descriptors or the ring leave the DMA region.
-    OutsideRegion,
+    /// A block of no frames.
+    ZeroBlockFrames,
+    /// A block of more frames than [`MAXIMUM_BLOCK_ITEMS`].
+    TooManyBlockFrames,
+    /// The descriptors are not 64-byte aligned.
+    DescriptorsNotAligned,
+    /// The ring is not 4-byte aligned.
+    RingNotAligned,
+    /// The descriptors leave the DMA region.
+    DescriptorsOutsideRegion,
+    /// The ring leaves the DMA region.
+    RingOutsideRegion,
     /// The descriptors and the ring overlap.
     Overlap,
 }
@@ -296,11 +404,12 @@ impl core::fmt::Display for ChainError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
             Self::TooFewBlocks => "a looping chain needs at least 2 blocks",
-            Self::BlockSize => "a block holds no frames or more than the engine's maximum items",
-            Self::NotAligned => {
-                "the descriptors are not 64-byte aligned or the ring is not 4-byte aligned"
-            }
-            Self::OutsideRegion => "the descriptors or the ring leave the region",
+            Self::ZeroBlockFrames => "a block holds no frames",
+            Self::TooManyBlockFrames => "a block holds more frames than one descriptor moves",
+            Self::DescriptorsNotAligned => "the descriptors are not 64-byte aligned",
+            Self::RingNotAligned => "the ring is not 4-byte aligned",
+            Self::DescriptorsOutsideRegion => "the descriptors leave the region",
+            Self::RingOutsideRegion => "the ring leaves the region",
             Self::Overlap => "the descriptors and the ring overlap",
         })
     }
@@ -313,7 +422,7 @@ impl core::error::Error for ChainError {}
 /// last linking to the first. Every source and descriptor address it hands the engine lies in the
 /// DMA region it was built for, which is how the driver keeps its DMA reads inside its own region;
 /// the one destination is the converter's sample port.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LoopingChain {
     descriptors: u64,
     ring: u64,
@@ -328,13 +437,15 @@ impl LoopingChain {
     ///
     /// # Errors
     ///
-    /// [`ChainError`] for the first rule the arguments break, in its variants' order:
+    /// [`ChainError`] names the first rule the chain breaks, in its variants' order:
     ///
     /// - [`ChainError::TooFewBlocks`] for fewer than two blocks.
-    /// - [`ChainError::BlockSize`] for a block of no frames or past [`MAXIMUM_BLOCK_ITEMS`].
-    /// - [`ChainError::NotAligned`] for descriptors off a 64-byte boundary or a ring off a 4-byte
-    ///   one.
-    /// - [`ChainError::OutsideRegion`] for descriptors or a ring that leave the region.
+    /// - [`ChainError::ZeroBlockFrames`] for a block of no frames.
+    /// - [`ChainError::TooManyBlockFrames`] for a block past [`MAXIMUM_BLOCK_ITEMS`].
+    /// - [`ChainError::DescriptorsNotAligned`] for descriptors off a 64-byte boundary.
+    /// - [`ChainError::RingNotAligned`] for a ring off a 4-byte boundary.
+    /// - [`ChainError::DescriptorsOutsideRegion`] for descriptors that leave the region.
+    /// - [`ChainError::RingOutsideRegion`] for a ring that leaves the region.
     /// - [`ChainError::Overlap`] for descriptors and a ring that overlap.
     pub fn new(
         region_base: u64,
@@ -347,11 +458,17 @@ impl LoopingChain {
         if blocks < 2 {
             return Err(ChainError::TooFewBlocks);
         }
-        if block_frames == 0 || block_frames > MAXIMUM_BLOCK_ITEMS {
-            return Err(ChainError::BlockSize);
+        if block_frames == 0 {
+            return Err(ChainError::ZeroBlockFrames);
         }
-        if !descriptors.is_multiple_of(DESCRIPTOR_BYTES) || !ring.is_multiple_of(4) {
-            return Err(ChainError::NotAligned);
+        if block_frames > MAXIMUM_BLOCK_ITEMS {
+            return Err(ChainError::TooManyBlockFrames);
+        }
+        if !descriptors.is_multiple_of(DESCRIPTOR_BYTES) {
+            return Err(ChainError::DescriptorsNotAligned);
+        }
+        if !ring.is_multiple_of(4) {
+            return Err(ChainError::RingNotAligned);
         }
         let descriptor_bytes = u64::from(blocks) * DESCRIPTOR_BYTES;
         let ring_bytes = u64::from(blocks) * u64::from(block_frames) * 4;
@@ -361,10 +478,11 @@ impl LoopingChain {
             || ring
                 .checked_add(ring_bytes)
                 .is_some_and(|end| end <= descriptors);
-        if !region_contains(region_base, region_size, descriptors, descriptor_bytes)
-            || !region_contains(region_base, region_size, ring, ring_bytes)
-        {
-            return Err(ChainError::OutsideRegion);
+        if !region_contains(region_base, region_size, descriptors, descriptor_bytes) {
+            return Err(ChainError::DescriptorsOutsideRegion);
+        }
+        if !region_contains(region_base, region_size, ring, ring_bytes) {
+            return Err(ChainError::RingOutsideRegion);
         }
         if !apart {
             return Err(ChainError::Overlap);
@@ -475,35 +593,35 @@ impl LoopingChain {
         Some(((offset - 1) / block_bytes) as u32)
     }
 
-    /// The stores that start the engine at block 0, in order: the engine on, the channel's
-    /// configuration, its link pointer, the block and error interrupts recorded and signaled,
-    /// then the channel enabled. Each is a byte offset from [`BASE_PHYSICAL_ADDRESS`] and a 64-bit
-    /// value. The descriptors must already be in memory.
+    /// The stores that start the engine at block 0 on `channel`, in order: the engine on, the
+    /// channel's configuration, its link pointer, the block and error interrupts recorded and
+    /// signaled, then the channel enabled. Each is a byte offset from [`BASE_PHYSICAL_ADDRESS`]
+    /// and a 64-bit value. The descriptors must already be in memory.
     #[must_use]
-    pub const fn start(&self) -> [(u32, u64); 6] {
+    pub const fn start(&self, channel: Channel) -> [(u32, u64); 6] {
         let interrupts = INTERRUPT_BLOCK_DONE | INTERRUPT_ERRORS;
         [
             (
                 CONFIGURATION,
                 CONFIGURATION_ENABLE | CONFIGURATION_INTERRUPT_ENABLE,
             ),
-            (channel_configuration(CHANNEL), playback_configuration()),
+            (channel_configuration(channel), playback_configuration()),
             (
-                channel_link_pointer(CHANNEL),
+                channel_link_pointer(channel),
                 self.descriptor_physical_address_at(0),
             ),
-            (channel_interrupt_status_enable(CHANNEL), interrupts),
-            (channel_interrupt_signal_enable(CHANNEL), interrupts),
-            (CHANNEL_ENABLE, channel_enable(CHANNEL)),
+            (channel_interrupt_status_enable(channel), interrupts),
+            (channel_interrupt_signal_enable(channel), interrupts),
+            (CHANNEL_ENABLE, channel_enable(channel)),
         ]
     }
 
-    /// The store that halts the channel. The driver makes it once a block has finished since the
+    /// The store that halts `channel`. The driver makes it once a block has finished since the
     /// client asked to stop, and then waits for [`channel_is_enabled`] to read
     /// false before it touches the ring or the descriptors.
     #[must_use]
-    pub const fn stop(&self) -> (u32, u64) {
-        (CHANNEL_ENABLE, channel_disable(CHANNEL))
+    pub const fn stop(&self, channel: Channel) -> (u32, u64) {
+        (CHANNEL_ENABLE, channel_disable(channel))
     }
 }
 
@@ -538,15 +656,19 @@ mod tests {
 
     #[test]
     fn a_channel_is_below_the_engines_count() {
-        assert_eq!(Channel::new(CHANNELS), None);
-        assert_eq!(Channel::new(u32::MAX), None);
+        assert_eq!(Channel::new(CHANNELS), Err(ChannelError::PastChannels));
+        assert_eq!(Channel::new(u32::MAX), Err(ChannelError::PastChannels));
+        assert_eq!(
+            ChannelError::PastChannels.to_string(),
+            "the engine's channels are numbered below 4"
+        );
         assert_eq!(Channel::new(CHANNELS - 1).unwrap().index(), CHANNELS - 1);
         assert_eq!(CHANNEL.index(), 0);
     }
 
     #[test]
     fn the_start_stores_enable_the_engine_and_every_interrupt() {
-        let stores = chain().start();
+        let stores = chain().start(CHANNEL);
         assert_eq!(stores[0], (CONFIGURATION, 0b11));
         assert_eq!(
             stores[3],
@@ -557,6 +679,27 @@ mod tests {
             (channel_interrupt_signal_enable(CHANNEL), 0x003f_7fe1)
         );
         assert_eq!(stores[5], (CHANNEL_ENABLE, 0x101));
+    }
+
+    #[test]
+    fn the_stores_name_the_channel_they_are_given() {
+        let channel = Channel::new(3).unwrap();
+        let stores = chain().start(channel);
+        assert_eq!(
+            stores.map(|(offset, _)| offset),
+            [0x10, 0x420, 0x428, 0x480, 0x490, 0x18]
+        );
+        assert_eq!(stores[5].1, 0x808);
+        assert_eq!(chain().stop(channel), (0x18, 0x800));
+    }
+
+    #[test]
+    fn the_value_types_are_ordered_and_hash() {
+        fn ordered_and_hash<T: Copy + Ord + core::hash::Hash>() {}
+        fn hash<T: Copy + core::hash::Hash>() {}
+        ordered_and_hash::<Channel>();
+        hash::<Descriptor>();
+        hash::<LoopingChain>();
     }
 
     #[test]
@@ -604,10 +747,10 @@ mod tests {
         }
         assert_eq!(chain.block_at(REGION + 8 * 64), None);
         assert_eq!(chain.block_at(REGION - 64), None);
-        let start = chain.start();
+        let start = chain.start(CHANNEL);
         assert_eq!(start[2], (0x128, REGION));
         assert_eq!(start[5], (0x18, 0x101));
-        assert_eq!(chain.stop(), (0x18, 0x100));
+        assert_eq!(chain.stop(CHANNEL), (0x18, 0x100));
     }
 
     #[test]
@@ -646,16 +789,28 @@ mod tests {
             "a looping chain needs at least 2 blocks"
         );
         assert_eq!(
-            ChainError::BlockSize.to_string(),
-            "a block holds no frames or more than the engine's maximum items"
+            ChainError::ZeroBlockFrames.to_string(),
+            "a block holds no frames"
         );
         assert_eq!(
-            ChainError::NotAligned.to_string(),
-            "the descriptors are not 64-byte aligned or the ring is not 4-byte aligned"
+            ChainError::TooManyBlockFrames.to_string(),
+            "a block holds more frames than one descriptor moves"
         );
         assert_eq!(
-            ChainError::OutsideRegion.to_string(),
-            "the descriptors or the ring leave the region"
+            ChainError::DescriptorsNotAligned.to_string(),
+            "the descriptors are not 64-byte aligned"
+        );
+        assert_eq!(
+            ChainError::RingNotAligned.to_string(),
+            "the ring is not 4-byte aligned"
+        );
+        assert_eq!(
+            ChainError::DescriptorsOutsideRegion.to_string(),
+            "the descriptors leave the region"
+        );
+        assert_eq!(
+            ChainError::RingOutsideRegion.to_string(),
+            "the ring leaves the region"
         );
         assert_eq!(
             ChainError::Overlap.to_string(),
@@ -774,36 +929,47 @@ mod tests {
         );
         assert_eq!(
             new(REGION, REGION + 0x1000, 0, 2),
-            Err(ChainError::BlockSize)
+            Err(ChainError::ZeroBlockFrames)
         );
         assert_eq!(
             new(REGION, REGION + 0x1000, 65_537, 2),
-            Err(ChainError::BlockSize)
+            Err(ChainError::TooManyBlockFrames)
+        );
+        // The most frames one descriptor moves is not too many: the ring is too long for this
+        // region.
+        assert_eq!(
+            new(REGION, REGION + 0x1000, 65_536, 2),
+            Err(ChainError::RingOutsideRegion)
         );
         assert_eq!(
             new(REGION + 8, REGION + 0x1000, 960, 2),
-            Err(ChainError::NotAligned)
+            Err(ChainError::DescriptorsNotAligned)
         );
         assert_eq!(
             new(REGION, REGION + 0x1002, 960, 2),
-            Err(ChainError::NotAligned)
+            Err(ChainError::RingNotAligned)
+        );
+        // Both misaligned: the descriptors are named first.
+        assert_eq!(
+            new(REGION + 8, REGION + 0x1002, 960, 2),
+            Err(ChainError::DescriptorsNotAligned)
         );
         // Overlapping: the ring starts inside the descriptors.
         assert_eq!(new(REGION, REGION + 64, 960, 2), Err(ChainError::Overlap));
         // Outside the region and overlapping: the range fault comes first.
         assert_eq!(
             new(REGION + REGION_BYTES, REGION + REGION_BYTES + 64, 960, 2),
-            Err(ChainError::OutsideRegion)
+            Err(ChainError::DescriptorsOutsideRegion)
         );
         // The ring runs past the region's end.
         assert_eq!(
             new(REGION, REGION + REGION_BYTES - 4, 960, 2),
-            Err(ChainError::OutsideRegion)
+            Err(ChainError::RingOutsideRegion)
         );
         // Before the region.
         assert_eq!(
             new(REGION - 0x1000, REGION, 960, 2),
-            Err(ChainError::OutsideRegion)
+            Err(ChainError::DescriptorsOutsideRegion)
         );
         // The ring first, then the descriptors, is fine.
         assert!(new(REGION + 0x1_0000, REGION, 960, 8).is_ok());

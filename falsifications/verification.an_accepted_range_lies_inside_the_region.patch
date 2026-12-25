@@ -11,10 +11,12 @@ Expected to fail: the first assertion of `an_accepted_range_lies_inside_the_regi
 "an accepted range ends past the region", with a witness whose range starts inside
 the region and ends past it.
 
+Region: 1 src/direct_memory_access.rs region_contains sha256:7bf205380c4767193b9dda3ed26d08979305951a209f806c8cb92cddda1e742f
+
 diff --git a/src/direct_memory_access.rs b/src/direct_memory_access.rs
 --- a/src/direct_memory_access.rs
 +++ b/src/direct_memory_access.rs
-@@ -271,7 +271,7 @@
+@@ -373,7 +373,7 @@
      length: u64,
  ) -> bool {
      match (physical_address.checked_add(length), base.checked_add(size)) {
