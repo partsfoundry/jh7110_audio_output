@@ -398,6 +398,18 @@ pub enum ChainError {
     RingOutsideRegion,
     /// The descriptors and the ring overlap.
     Overlap,
+    /// [`ChainLayout`]'s `region_base_physical_address` is unset.
+    MissingRegionBase,
+    /// [`ChainLayout`]'s `region_size_bytes` is unset.
+    MissingRegionSize,
+    /// [`ChainLayout`]'s `descriptors_physical_address` is unset.
+    MissingDescriptors,
+    /// [`ChainLayout`]'s `ring_physical_address` is unset.
+    MissingRing,
+    /// [`ChainLayout`]'s `block_frames` is unset.
+    MissingBlockFrames,
+    /// [`ChainLayout`]'s `blocks` is unset.
+    MissingBlocks,
 }
 
 impl core::fmt::Display for ChainError {
@@ -411,11 +423,144 @@ impl core::fmt::Display for ChainError {
             Self::DescriptorsOutsideRegion => "the descriptors leave the region",
             Self::RingOutsideRegion => "the ring leaves the region",
             Self::Overlap => "the descriptors and the ring overlap",
+            Self::MissingRegionBase => "the layout has no region base",
+            Self::MissingRegionSize => "the layout has no region size",
+            Self::MissingDescriptors => "the layout has no descriptor address",
+            Self::MissingRing => "the layout has no ring address",
+            Self::MissingBlockFrames => "the layout has no block length",
+            Self::MissingBlocks => "the layout has no block count",
         })
     }
 }
 
 impl core::error::Error for ChainError {}
+
+/// **Where a chain goes**: the DMA region, the descriptors and the ring inside it, and the ring's
+/// shape. Each field starts unset, and [`LoopingChain::new`] refuses a layout with one unset.
+///
+/// ```
+/// use jh7110_audio_output::direct_memory_access::ChainLayout;
+///
+/// let region = 0x8000_0000;
+/// let layout = ChainLayout::new()
+///     .with_region_base_physical_address(region)
+///     .with_region_size_bytes(0x1_0000)
+///     .with_descriptors_physical_address(region)
+///     .with_ring_physical_address(region + 0x1000)
+///     .with_block_frames(960)
+///     .with_blocks(8);
+/// assert_eq!(layout.blocks(), Some(8));
+/// assert_eq!(ChainLayout::new().blocks(), None);
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct ChainLayout {
+    region_base_physical_address: Option<u64>,
+    region_size_bytes: Option<u64>,
+    descriptors_physical_address: Option<u64>,
+    ring_physical_address: Option<u64>,
+    block_frames: Option<u32>,
+    blocks: Option<u32>,
+}
+
+impl ChainLayout {
+    /// A layout with every field unset.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            region_base_physical_address: None,
+            region_size_bytes: None,
+            descriptors_physical_address: None,
+            ring_physical_address: None,
+            block_frames: None,
+            blocks: None,
+        }
+    }
+
+    /// The layout with `region_base_physical_address` set.
+    #[must_use]
+    pub const fn with_region_base_physical_address(
+        mut self,
+        region_base_physical_address: u64,
+    ) -> Self {
+        self.region_base_physical_address = Some(region_base_physical_address);
+        self
+    }
+
+    /// The layout with `region_size_bytes` set.
+    #[must_use]
+    pub const fn with_region_size_bytes(mut self, region_size_bytes: u64) -> Self {
+        self.region_size_bytes = Some(region_size_bytes);
+        self
+    }
+
+    /// The layout with `descriptors_physical_address` set.
+    #[must_use]
+    pub const fn with_descriptors_physical_address(
+        mut self,
+        descriptors_physical_address: u64,
+    ) -> Self {
+        self.descriptors_physical_address = Some(descriptors_physical_address);
+        self
+    }
+
+    /// The layout with `ring_physical_address` set.
+    #[must_use]
+    pub const fn with_ring_physical_address(mut self, ring_physical_address: u64) -> Self {
+        self.ring_physical_address = Some(ring_physical_address);
+        self
+    }
+
+    /// The layout with `block_frames` set.
+    #[must_use]
+    pub const fn with_block_frames(mut self, block_frames: u32) -> Self {
+        self.block_frames = Some(block_frames);
+        self
+    }
+
+    /// The layout with `blocks` set.
+    #[must_use]
+    pub const fn with_blocks(mut self, blocks: u32) -> Self {
+        self.blocks = Some(blocks);
+        self
+    }
+
+    /// The physical address where the DMA region starts; `None` while it is unset.
+    #[must_use]
+    pub const fn region_base_physical_address(&self) -> Option<u64> {
+        self.region_base_physical_address
+    }
+
+    /// The DMA region's size in bytes; `None` while it is unset.
+    #[must_use]
+    pub const fn region_size_bytes(&self) -> Option<u64> {
+        self.region_size_bytes
+    }
+
+    /// The physical address of the first descriptor; `None` while it is unset.
+    #[must_use]
+    pub const fn descriptors_physical_address(&self) -> Option<u64> {
+        self.descriptors_physical_address
+    }
+
+    /// The physical address of the ring's first frame; `None` while it is unset.
+    #[must_use]
+    pub const fn ring_physical_address(&self) -> Option<u64> {
+        self.ring_physical_address
+    }
+
+    /// The 32-bit frames in each block; `None` while it is unset.
+    #[must_use]
+    pub const fn block_frames(&self) -> Option<u32> {
+        self.block_frames
+    }
+
+    /// The blocks in the ring; `None` while it is unset.
+    #[must_use]
+    pub const fn blocks(&self) -> Option<u32> {
+        self.blocks
+    }
+}
 
 /// **The looping chain**: `blocks` descriptors at `descriptors`, descriptor `i` moving block `i`
 /// of the ring at `ring` to the converter's sample port and linking to descriptor `i + 1`, the
@@ -431,14 +576,37 @@ pub struct LoopingChain {
 }
 
 impl LoopingChain {
-    /// The chain over a ring of `blocks` blocks of `block_frames` 32-bit frames at `ring`, its
-    /// descriptors at `descriptors`, both in the DMA region of `region_size` bytes at
-    /// `region_base`.
+    /// The chain over the ring `layout` describes, with its descriptors, both in its DMA region.
+    ///
+    /// ```
+    /// use jh7110_audio_output::direct_memory_access::{ChainError, ChainLayout, LoopingChain};
+    ///
+    /// let region = 0x8000_0000;
+    /// let layout = ChainLayout::new()
+    ///     .with_region_base_physical_address(region)
+    ///     .with_region_size_bytes(0x1_0000)
+    ///     .with_descriptors_physical_address(region)
+    ///     .with_ring_physical_address(region + 0x1000)
+    ///     .with_block_frames(960)
+    ///     .with_blocks(8);
+    /// assert!(LoopingChain::new(layout).is_ok());
+    /// assert_eq!(
+    ///     LoopingChain::new(ChainLayout::new()),
+    ///     Err(ChainError::MissingRegionBase),
+    /// );
+    /// ```
     ///
     /// # Errors
     ///
-    /// [`ChainError`] names the first rule the chain breaks, in its variants' order:
+    /// [`ChainError`] names the first rule the layout breaks, the six unset fields first, in the
+    /// order of their variants:
     ///
+    /// - [`ChainError::MissingRegionBase`] for a layout with no `region_base_physical_address`.
+    /// - [`ChainError::MissingRegionSize`] for a layout with no `region_size_bytes`.
+    /// - [`ChainError::MissingDescriptors`] for a layout with no `descriptors_physical_address`.
+    /// - [`ChainError::MissingRing`] for a layout with no `ring_physical_address`.
+    /// - [`ChainError::MissingBlockFrames`] for a layout with no `block_frames`.
+    /// - [`ChainError::MissingBlocks`] for a layout with no `blocks`.
     /// - [`ChainError::TooFewBlocks`] for fewer than two blocks.
     /// - [`ChainError::ZeroBlockFrames`] for a block of no frames.
     /// - [`ChainError::TooManyBlockFrames`] for a block past [`MAXIMUM_BLOCK_ITEMS`].
@@ -447,14 +615,25 @@ impl LoopingChain {
     /// - [`ChainError::DescriptorsOutsideRegion`] for descriptors that leave the region.
     /// - [`ChainError::RingOutsideRegion`] for a ring that leaves the region.
     /// - [`ChainError::Overlap`] for descriptors and a ring that overlap.
-    pub fn new(
-        region_base: u64,
-        region_size: u64,
-        descriptors: u64,
-        ring: u64,
-        block_frames: u32,
-        blocks: u32,
-    ) -> Result<Self, ChainError> {
+    pub fn new(layout: ChainLayout) -> Result<Self, ChainError> {
+        let Some(region_base) = layout.region_base_physical_address else {
+            return Err(ChainError::MissingRegionBase);
+        };
+        let Some(region_size) = layout.region_size_bytes else {
+            return Err(ChainError::MissingRegionSize);
+        };
+        let Some(descriptors) = layout.descriptors_physical_address else {
+            return Err(ChainError::MissingDescriptors);
+        };
+        let Some(ring) = layout.ring_physical_address else {
+            return Err(ChainError::MissingRing);
+        };
+        let Some(block_frames) = layout.block_frames else {
+            return Err(ChainError::MissingBlockFrames);
+        };
+        let Some(blocks) = layout.blocks else {
+            return Err(ChainError::MissingBlocks);
+        };
         if blocks < 2 {
             return Err(ChainError::TooFewBlocks);
         }
@@ -498,6 +677,22 @@ impl LoopingChain {
     /// The physical address of descriptor `index`, which the driver also stores in the
     /// channel's link pointer to start at block 0; `None` for an index past the ring, as
     /// `slice::get` refuses one.
+    ///
+    /// ```
+    /// use jh7110_audio_output::direct_memory_access::{ChainLayout, LoopingChain};
+    ///
+    /// let region = 0x8000_0000;
+    /// let layout = ChainLayout::new()
+    ///     .with_region_base_physical_address(region)
+    ///     .with_region_size_bytes(0x1_0000)
+    ///     .with_descriptors_physical_address(region)
+    ///     .with_ring_physical_address(region + 0x1000)
+    ///     .with_block_frames(960)
+    ///     .with_blocks(8);
+    /// let chain = LoopingChain::new(layout).unwrap();
+    /// assert_eq!(chain.descriptor_physical_address(1), Some(region + 64));
+    /// assert_eq!(chain.descriptor_physical_address(8), None);
+    /// ```
     #[must_use]
     pub const fn descriptor_physical_address(&self, index: u32) -> Option<u64> {
         if index < self.blocks {
@@ -508,6 +703,22 @@ impl LoopingChain {
     }
 
     /// The physical address of block `index`'s first frame; `None` for an index past the ring.
+    ///
+    /// ```
+    /// use jh7110_audio_output::direct_memory_access::{ChainLayout, LoopingChain};
+    ///
+    /// let region = 0x8000_0000;
+    /// let layout = ChainLayout::new()
+    ///     .with_region_base_physical_address(region)
+    ///     .with_region_size_bytes(0x1_0000)
+    ///     .with_descriptors_physical_address(region)
+    ///     .with_ring_physical_address(region + 0x1000)
+    ///     .with_block_frames(960)
+    ///     .with_blocks(8);
+    /// let chain = LoopingChain::new(layout).unwrap();
+    /// assert_eq!(chain.block_physical_address(1), Some(region + 0x1000 + 960 * 4));
+    /// assert_eq!(chain.block_physical_address(8), None);
+    /// ```
     #[must_use]
     pub const fn block_physical_address(&self, index: u32) -> Option<u64> {
         if index < self.blocks {
@@ -529,6 +740,22 @@ impl LoopingChain {
 
     /// Descriptor `index`, valid, as the driver writes it before starting; `None` for an index
     /// past the ring. Descriptor `blocks - 1` links to descriptor 0.
+    ///
+    /// ```
+    /// use jh7110_audio_output::direct_memory_access::{ChainLayout, LoopingChain};
+    ///
+    /// let region = 0x8000_0000;
+    /// let layout = ChainLayout::new()
+    ///     .with_region_base_physical_address(region)
+    ///     .with_region_size_bytes(0x1_0000)
+    ///     .with_descriptors_physical_address(region)
+    ///     .with_ring_physical_address(region + 0x1000)
+    ///     .with_block_frames(960)
+    ///     .with_blocks(8);
+    /// let chain = LoopingChain::new(layout).unwrap();
+    /// // The last descriptor links to the first.
+    /// assert_eq!(chain.descriptor(7).unwrap().words()[3], region);
+    /// ```
     #[must_use]
     pub const fn descriptor(&self, index: u32) -> Option<Descriptor> {
         if index >= self.blocks {
@@ -554,6 +781,22 @@ impl LoopingChain {
     /// and takes it as the next descriptor's address, so mid-chain it may name the block after the
     /// one playing. A driver should not count from it; logged beside
     /// [`LoopingChain::block_in_flight`]'s reading, it lets a board run tell which reading holds.
+    ///
+    /// ```
+    /// use jh7110_audio_output::direct_memory_access::{ChainLayout, LoopingChain};
+    ///
+    /// let region = 0x8000_0000;
+    /// let layout = ChainLayout::new()
+    ///     .with_region_base_physical_address(region)
+    ///     .with_region_size_bytes(0x1_0000)
+    ///     .with_descriptors_physical_address(region)
+    ///     .with_ring_physical_address(region + 0x1000)
+    ///     .with_block_frames(960)
+    ///     .with_blocks(8);
+    /// let chain = LoopingChain::new(layout).unwrap();
+    /// assert_eq!(chain.block_at(region), Some(0));
+    /// assert_eq!(chain.block_at(region + 8 * 64), None);
+    /// ```
     #[must_use]
     pub const fn block_at(&self, link_pointer: u64) -> Option<u32> {
         let physical_address = link_pointer & !(DESCRIPTOR_BYTES - 1);
@@ -579,6 +822,22 @@ impl LoopingChain {
     /// block 0, since the engine has fetched descriptor 0 and read nothing of it, and so the last
     /// block has finished, its descriptor written back before the fetch. The ring's end is the last
     /// block. A block's finish is so seen up to one poll late and never early.
+    ///
+    /// ```
+    /// use jh7110_audio_output::direct_memory_access::{ChainLayout, LoopingChain};
+    ///
+    /// let region = 0x8000_0000;
+    /// let layout = ChainLayout::new()
+    ///     .with_region_base_physical_address(region)
+    ///     .with_region_size_bytes(0x1_0000)
+    ///     .with_descriptors_physical_address(region)
+    ///     .with_ring_physical_address(region + 0x1000)
+    ///     .with_block_frames(960)
+    ///     .with_blocks(8);
+    /// let chain = LoopingChain::new(layout).unwrap();
+    /// let ring = region + 0x1000;
+    /// assert_eq!(chain.block_in_flight(ring + 4), Some(0));
+    /// ```
     #[must_use]
     pub const fn block_in_flight(&self, source_physical_address: u64) -> Option<u32> {
         let block_bytes = self.block_frames as u64 * 4;
@@ -597,6 +856,21 @@ impl LoopingChain {
     /// channel's configuration, its link pointer, the block and error interrupts recorded and
     /// signaled, then the channel enabled. Each is a byte offset from [`BASE_PHYSICAL_ADDRESS`]
     /// and a 64-bit value. The descriptors must already be in memory.
+    ///
+    /// ```
+    /// use jh7110_audio_output::direct_memory_access::{CHANNEL, CHANNEL_ENABLE, ChainLayout, LoopingChain};
+    ///
+    /// let region = 0x8000_0000;
+    /// let layout = ChainLayout::new()
+    ///     .with_region_base_physical_address(region)
+    ///     .with_region_size_bytes(0x1_0000)
+    ///     .with_descriptors_physical_address(region)
+    ///     .with_ring_physical_address(region + 0x1000)
+    ///     .with_block_frames(960)
+    ///     .with_blocks(8);
+    /// let chain = LoopingChain::new(layout).unwrap();
+    /// assert_eq!(chain.start(CHANNEL)[5], (CHANNEL_ENABLE, 0x101));
+    /// ```
     #[must_use]
     pub const fn start(&self, channel: Channel) -> [(u32, u64); 6] {
         let interrupts = INTERRUPT_BLOCK_DONE | INTERRUPT_ERRORS;
@@ -619,6 +893,21 @@ impl LoopingChain {
     /// The store that halts `channel`. The driver makes it once a block has finished since the
     /// client asked to stop, and then waits for [`channel_is_enabled`] to read
     /// false before it touches the ring or the descriptors.
+    ///
+    /// ```
+    /// use jh7110_audio_output::direct_memory_access::{CHANNEL, CHANNEL_ENABLE, ChainLayout, LoopingChain};
+    ///
+    /// let region = 0x8000_0000;
+    /// let layout = ChainLayout::new()
+    ///     .with_region_base_physical_address(region)
+    ///     .with_region_size_bytes(0x1_0000)
+    ///     .with_descriptors_physical_address(region)
+    ///     .with_ring_physical_address(region + 0x1000)
+    ///     .with_block_frames(960)
+    ///     .with_blocks(8);
+    /// let chain = LoopingChain::new(layout).unwrap();
+    /// assert_eq!(chain.stop(CHANNEL), (CHANNEL_ENABLE, 0x100));
+    /// ```
     #[must_use]
     pub const fn stop(&self, channel: Channel) -> (u32, u64) {
         (CHANNEL_ENABLE, channel_disable(channel))
@@ -632,9 +921,19 @@ mod tests {
     const REGION: u64 = 0x8000_0000;
     const REGION_BYTES: u64 = 0x2_0000;
 
+    fn layout(descriptors: u64, ring: u64, block_frames: u32, blocks: u32) -> ChainLayout {
+        ChainLayout::new()
+            .with_region_base_physical_address(REGION)
+            .with_region_size_bytes(REGION_BYTES)
+            .with_descriptors_physical_address(descriptors)
+            .with_ring_physical_address(ring)
+            .with_block_frames(block_frames)
+            .with_blocks(blocks)
+    }
+
     fn chain() -> LoopingChain {
         // Eight blocks of 960 frames: 20 milliseconds each at 48 kilohertz.
-        LoopingChain::new(REGION, REGION_BYTES, REGION, REGION + 0x1000, 960, 8).unwrap()
+        LoopingChain::new(layout(REGION, REGION + 0x1000, 960, 8)).unwrap()
     }
 
     #[test]
@@ -700,6 +999,7 @@ mod tests {
         ordered_and_hash::<Channel>();
         hash::<Descriptor>();
         hash::<LoopingChain>();
+        hash::<ChainLayout>();
     }
 
     #[test]
@@ -755,8 +1055,7 @@ mod tests {
 
     #[test]
     fn the_last_descriptor_links_back_to_the_first() {
-        let chain =
-            LoopingChain::new(REGION, REGION_BYTES, REGION, REGION + 0x1000, 960, 3).unwrap();
+        let chain = LoopingChain::new(layout(REGION, REGION + 0x1000, 960, 3)).unwrap();
         let ring = REGION + 0x1000;
         let block = 960 * 4;
         for (index, next) in [(0_u32, 1_u32), (1, 2), (2, 0)] {
@@ -816,6 +1115,74 @@ mod tests {
             ChainError::Overlap.to_string(),
             "the descriptors and the ring overlap"
         );
+        assert_eq!(
+            ChainError::MissingRegionBase.to_string(),
+            "the layout has no region base"
+        );
+        assert_eq!(
+            ChainError::MissingRegionSize.to_string(),
+            "the layout has no region size"
+        );
+        assert_eq!(
+            ChainError::MissingDescriptors.to_string(),
+            "the layout has no descriptor address"
+        );
+        assert_eq!(
+            ChainError::MissingRing.to_string(),
+            "the layout has no ring address"
+        );
+        assert_eq!(
+            ChainError::MissingBlockFrames.to_string(),
+            "the layout has no block length"
+        );
+        assert_eq!(
+            ChainError::MissingBlocks.to_string(),
+            "the layout has no block count"
+        );
+    }
+
+    #[test]
+    fn an_unset_field_is_refused_by_name() {
+        let mut layout = ChainLayout::new();
+        let refusal = |layout| LoopingChain::new(layout).unwrap_err();
+        assert_eq!(refusal(layout), ChainError::MissingRegionBase);
+        layout = layout.with_region_base_physical_address(0);
+        assert_eq!(refusal(layout), ChainError::MissingRegionSize);
+        layout = layout.with_region_size_bytes(0);
+        assert_eq!(refusal(layout), ChainError::MissingDescriptors);
+        layout = layout.with_descriptors_physical_address(0);
+        assert_eq!(refusal(layout), ChainError::MissingRing);
+        layout = layout.with_ring_physical_address(0);
+        assert_eq!(refusal(layout), ChainError::MissingBlockFrames);
+        layout = layout.with_block_frames(0);
+        assert_eq!(refusal(layout), ChainError::MissingBlocks);
+        layout = layout.with_blocks(0);
+        assert_eq!(refusal(layout), ChainError::TooFewBlocks);
+    }
+
+    #[test]
+    fn a_layout_answers_what_it_was_given() {
+        let unset = ChainLayout::new();
+        assert_eq!(unset.region_base_physical_address(), None);
+        assert_eq!(unset.region_size_bytes(), None);
+        assert_eq!(unset.descriptors_physical_address(), None);
+        assert_eq!(unset.ring_physical_address(), None);
+        assert_eq!(unset.block_frames(), None);
+        assert_eq!(unset.blocks(), None);
+        assert_eq!(ChainLayout::default(), unset);
+        let set = unset
+            .with_region_base_physical_address(1)
+            .with_region_size_bytes(2)
+            .with_descriptors_physical_address(3)
+            .with_ring_physical_address(4)
+            .with_block_frames(5)
+            .with_blocks(6);
+        assert_eq!(set.region_base_physical_address(), Some(1));
+        assert_eq!(set.region_size_bytes(), Some(2));
+        assert_eq!(set.descriptors_physical_address(), Some(3));
+        assert_eq!(set.ring_physical_address(), Some(4));
+        assert_eq!(set.block_frames(), Some(5));
+        assert_eq!(set.blocks(), Some(6));
     }
 
     #[test]
@@ -872,7 +1239,8 @@ mod tests {
             (64, 100, REGION_BYTES),
             (8, 960, 0x1000 + 8 * 960 * 4),
         ] {
-            let chain = LoopingChain::new(REGION, size, REGION, ring, frames, blocks).unwrap();
+            let layout = layout(REGION, ring, frames, blocks).with_region_size_bytes(size);
+            let chain = LoopingChain::new(layout).unwrap();
             let block_bytes = u64::from(frames) * 4;
             let ring_end = ring + u64::from(blocks) * block_bytes;
             for index in 0..blocks {
@@ -921,7 +1289,7 @@ mod tests {
     #[test]
     fn bad_chains_are_refused() {
         let new = |descriptors, ring, frames, blocks| {
-            LoopingChain::new(REGION, REGION_BYTES, descriptors, ring, frames, blocks)
+            LoopingChain::new(layout(descriptors, ring, frames, blocks))
         };
         assert_eq!(
             new(REGION, REGION + 0x1000, 960, 1),
