@@ -11,6 +11,9 @@ sentence beside it.
 - Make the fields of `FieldStore` private behind `offset`, `mask` and `value`, so only `pin_routing` builds a store.
 - Derive `Hash` on `DutyCycle`, `Pad`, `StereoPads` and `FieldStore`, and order `DutyCycle` and `Pad`, so a caller can use them as keys.
 - Package only the sources, the falsification patches, the README, the changelog and the licenses, and name the documentation page, so a download holds what a user of the crate needs.
+- Return `Result` from `Channel::new`, with `ChannelError::PastChannels`, so a caller learns why a number is not a channel.
+- Take the channel as an argument of `LoopingChain::start` and `LoopingChain::stop`, so a driver that shares the engine can pass a channel other than `CHANNEL`.
+- Derive `Hash` on `Channel`, `Descriptor` and `LoopingChain`, and order `Channel`, so a caller can use them as keys.
 
 ## 0.1.0-pre.2
 
