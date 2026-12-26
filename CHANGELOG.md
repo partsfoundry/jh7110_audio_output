@@ -5,6 +5,8 @@ sentence beside it.
 
 ## Unreleased
 
+- Add `ring::Request`, a builder for the rate, frame size, ring and block a client asks for, and take it in `ring::adjust`, so a caller sets each size by name and reads it back.
+- Derive `Hash` on `ring::Limits`, `ring::Geometry`, `ring::Placement` and `ring::Finished`, so a caller can use the ring's value types as keys.
 - Make every register offset a `u32`, so an offset has one width on every target the crate builds for.
 - Add `converter::Divider`, and take it in `control_word` and `sample_rate_hertz`, which no longer return a `Result`, so a caller checks a divider once.
 - Return `Result` from `core_clock_hertz`, so a clock divider of 0 names its cause as `DividerError::Zero`.

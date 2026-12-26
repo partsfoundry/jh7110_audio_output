@@ -13,7 +13,7 @@
 //! defines them; the driver passes the numbers of the interface it implements.
 
 /// **What bounds a ring**: the limits of the interface the driver serves, and the driver's own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Limits {
     /// The shortest block, in milliseconds at the rate, that the interface allows.
     pub minimum_block_milliseconds: u32,
@@ -66,7 +66,7 @@ impl core::error::Error for GeometryError {}
 
 /// **A ring's sizes, in frames**: a block of at least one frame, at least 2 blocks, and a ring
 /// whose frames fit in 32 bits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Geometry {
     // The frames in one block, at least 1.
     block_frames: u32,
@@ -76,6 +76,18 @@ pub struct Geometry {
 
 impl Geometry {
     /// A ring of `blocks` blocks of `block_frames` frames.
+    ///
+    /// ```
+    /// use jh7110_audio_output::ring::{Geometry, GeometryError};
+    ///
+    /// # fn main() -> Result<(), GeometryError> {
+    /// let geometry = Geometry::new(960, 8)?;
+    /// assert_eq!(geometry.block_frames(), 960);
+    /// assert_eq!(geometry.blocks(), 8);
+    /// assert_eq!(geometry.ring_frames(), 7_680);
+    /// # Ok(())
+    /// # }
+    /// ```
     ///
     /// # Errors
     ///
@@ -151,48 +163,153 @@ impl core::fmt::Display for AdjustError {
 
 impl core::error::Error for AdjustError {}
 
-/// **The ring a client gets when it opens the output**: the sizes asked for, each 0 for the
-/// driver's default, adjusted to `limits` at `rate_hertz` and `frame_bytes`. The block is set
-/// first: the one asked for, or 20 milliseconds, held between the shortest `limits` allow and the
-/// largest that fits the fewest blocks in the ring. Then the ring: the whole number of those blocks
-/// nearest the size asked for, or nearest 160 milliseconds, held between the fewest blocks and the
-/// most that fit. A ring never has fewer than 2 blocks, the fewest a looping chain takes, so the
-/// fewest is the larger of `limits.minimum_ring_blocks` and 2.
+/// **What a client asks for**: the rate, the bytes of a frame, and the ring and block it wants in
+/// frames. A ring or a block of 0 takes the driver's default; a rate or a frame of 0 is refused.
+///
+/// ```
+/// use jh7110_audio_output::ring::Request;
+///
+/// let request = Request::new()
+///     .with_rate_hertz(48_000)
+///     .with_frame_bytes(4);
+/// assert_eq!(request.rate_hertz(), 48_000);
+/// assert_eq!(request.frame_bytes(), 4);
+/// assert_eq!(request.ring_frames(), 0);
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct Request {
+    rate_hertz: u32,
+    frame_bytes: u32,
+    ring_frames: u32,
+    block_frames: u32,
+}
+
+impl Request {
+    /// A request with every field 0: a rate and a frame size to set, and the driver's default
+    /// ring and block.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            rate_hertz: 0,
+            frame_bytes: 0,
+            ring_frames: 0,
+            block_frames: 0,
+        }
+    }
+
+    /// Sets the rate, in hertz.
+    #[must_use]
+    pub const fn with_rate_hertz(mut self, rate_hertz: u32) -> Self {
+        self.rate_hertz = rate_hertz;
+        self
+    }
+
+    /// The rate, in hertz.
+    #[must_use]
+    pub const fn rate_hertz(self) -> u32 {
+        self.rate_hertz
+    }
+
+    /// Sets the bytes of a frame.
+    #[must_use]
+    pub const fn with_frame_bytes(mut self, frame_bytes: u32) -> Self {
+        self.frame_bytes = frame_bytes;
+        self
+    }
+
+    /// The bytes of a frame.
+    #[must_use]
+    pub const fn frame_bytes(self) -> u32 {
+        self.frame_bytes
+    }
+
+    /// Sets the ring's frames; 0 takes the driver's default.
+    #[must_use]
+    pub const fn with_ring_frames(mut self, ring_frames: u32) -> Self {
+        self.ring_frames = ring_frames;
+        self
+    }
+
+    /// The ring's frames; 0 takes the driver's default.
+    #[must_use]
+    pub const fn ring_frames(self) -> u32 {
+        self.ring_frames
+    }
+
+    /// Sets the block's frames; 0 takes the driver's default.
+    #[must_use]
+    pub const fn with_block_frames(mut self, block_frames: u32) -> Self {
+        self.block_frames = block_frames;
+        self
+    }
+
+    /// The block's frames; 0 takes the driver's default.
+    #[must_use]
+    pub const fn block_frames(self) -> u32 {
+        self.block_frames
+    }
+}
+
+/// **The ring a client gets when it opens the output**: the sizes in `request`, each 0 for the
+/// driver's default, adjusted to `limits` at the request's `rate_hertz` and `frame_bytes`. The
+/// block is set first: the one asked for, or 20 milliseconds, held between the shortest `limits`
+/// allow and the largest that fits the fewest blocks in the ring. Then the ring: the whole number
+/// of those blocks nearest the size asked for, or nearest 160 milliseconds, held between the
+/// fewest blocks and the most that fit. A ring never has fewer than 2 blocks, the fewest a looping
+/// chain takes, so the fewest is the larger of `limits.minimum_ring_blocks` and 2.
+///
+/// ```
+/// use jh7110_audio_output::ring::{
+///     adjust, AdjustError, Limits, Request, MAXIMUM_RING_BLOCKS,
+/// };
+///
+/// # fn main() -> Result<(), AdjustError> {
+/// let limits = Limits {
+///     minimum_block_milliseconds: 1,
+///     minimum_ring_blocks: 2,
+///     maximum_ring_bytes: 65_536,
+///     maximum_block_frames: 65_536,
+///     maximum_ring_blocks: MAXIMUM_RING_BLOCKS,
+/// };
+/// let request = Request::new()
+///     .with_rate_hertz(48_000)
+///     .with_frame_bytes(4);
+/// let geometry = adjust(&limits, request)?;
+/// assert_eq!(geometry.block_frames(), 960);
+/// assert_eq!(geometry.blocks(), 8);
+/// # Ok(())
+/// # }
+/// ```
 ///
 /// # Errors
 ///
-/// The first rule the arguments break, in this order:
+/// The first rule the request breaks, in this order:
 ///
 /// - [`AdjustError::ZeroRate`] for a rate of 0.
 /// - [`AdjustError::ZeroFrameBytes`] for a frame of 0 bytes.
 /// - [`AdjustError::TooFewBlocksAllowed`] when `limits.maximum_ring_blocks` is below the fewest.
 /// - [`AdjustError::NoBlockFits`] when the shortest block the limits allow is longer than the
 ///   longest.
-pub const fn adjust(
-    limits: &Limits,
-    rate_hertz: u32,
-    frame_bytes: u32,
-    ring_frames: u32,
-    block_frames: u32,
-) -> Result<Geometry, AdjustError> {
+pub const fn adjust(limits: &Limits, request: Request) -> Result<Geometry, AdjustError> {
     let fewest = if limits.minimum_ring_blocks < 2 {
         2
     } else {
         limits.minimum_ring_blocks as u64
     };
-    if rate_hertz == 0 {
+    if request.rate_hertz == 0 {
         return Err(AdjustError::ZeroRate);
     }
-    if frame_bytes == 0 {
+    if request.frame_bytes == 0 {
         return Err(AdjustError::ZeroFrameBytes);
     }
     if (limits.maximum_ring_blocks as u64) < fewest {
         return Err(AdjustError::TooFewBlocksAllowed);
     }
-    let rate = rate_hertz as u64;
+    let rate = request.rate_hertz as u64;
     let shortest = (rate * limits.minimum_block_milliseconds as u64).div_ceil(1_000);
     let shortest = if shortest == 0 { 1 } else { shortest };
-    let fitting = limits.maximum_ring_bytes as u64 / frame_bytes as u64 / fewest;
+    let fitting = limits.maximum_ring_bytes as u64 / request.frame_bytes as u64 / fewest;
     let longest = if fitting < limits.maximum_block_frames as u64 {
         fitting
     } else {
@@ -201,10 +318,10 @@ pub const fn adjust(
     if shortest > longest {
         return Err(AdjustError::NoBlockFits);
     }
-    let asked = if block_frames == 0 {
+    let asked = if request.block_frames == 0 {
         nearest(rate * DEFAULT_BLOCK_MILLISECONDS as u64, 1_000)
     } else {
-        block_frames as u64
+        request.block_frames as u64
     };
     let block = if asked < shortest {
         shortest
@@ -213,16 +330,16 @@ pub const fn adjust(
     } else {
         asked
     };
-    let room = limits.maximum_ring_bytes as u64 / (block * frame_bytes as u64);
+    let room = limits.maximum_ring_bytes as u64 / (block * request.frame_bytes as u64);
     let most = if room < limits.maximum_ring_blocks as u64 {
         room
     } else {
         limits.maximum_ring_blocks as u64
     };
-    let asked_ring = if ring_frames == 0 {
+    let asked_ring = if request.ring_frames == 0 {
         nearest(rate * DEFAULT_RING_MILLISECONDS as u64, 1_000)
     } else {
-        ring_frames as u64
+        request.ring_frames as u64
     };
     let blocks = nearest(asked_ring, block);
     let blocks = if blocks < fewest {
@@ -246,7 +363,7 @@ pub const MAXIMUM_COUNT: u64 = (1 << 63) - 1;
 
 /// **Where an accepted write's frames go**: `frames` frames, the first `first.1` of them at frame
 /// slot `first.0` of the ring and the rest at slot 0. Slots count frames, not bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Placement {
     /// The frames accepted, which may be fewer than offered.
@@ -259,7 +376,7 @@ pub struct Placement {
 
 /// **Blocks the engine finished**: `count` blocks from block slot `first_slot`, wrapping. The
 /// driver zeroes each and marks its descriptor valid again before the engine comes round.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Finished {
     /// The first finished block's slot.
@@ -445,6 +562,14 @@ mod tests {
     const RATE: u32 = 48_340;
     const FRAME: u32 = 4;
 
+    fn request(rate_hertz: u32, frame_bytes: u32, ring_frames: u32, block_frames: u32) -> Request {
+        Request::new()
+            .with_rate_hertz(rate_hertz)
+            .with_frame_bytes(frame_bytes)
+            .with_ring_frames(ring_frames)
+            .with_block_frames(block_frames)
+    }
+
     /// The rules an audio-out interface checks on an opened ring: what the driver adjusts to must
     /// pass them.
     fn limits_accept(rate: u32, frame_bytes: u32, geometry: Geometry) -> bool {
@@ -458,10 +583,10 @@ mod tests {
 
     #[test]
     fn defaults_are_twenty_and_one_hundred_sixty_milliseconds() {
-        let geometry = adjust(&LIMITS, RATE, FRAME, 0, 0).unwrap();
+        let geometry = adjust(&LIMITS, request(RATE, FRAME, 0, 0)).unwrap();
         assert_eq!(geometry.block_frames(), 967);
         assert_eq!(geometry.blocks(), 8);
-        let at_48_000 = adjust(&LIMITS, 48_000, FRAME, 0, 0).unwrap();
+        let at_48_000 = adjust(&LIMITS, request(48_000, FRAME, 0, 0)).unwrap();
         assert_eq!(
             (at_48_000.block_frames(), at_48_000.ring_frames()),
             (960, 7_680)
@@ -470,7 +595,7 @@ mod tests {
 
     #[test]
     fn asked_sizes_are_kept_when_they_fit() {
-        let geometry = adjust(&LIMITS, 48_000, FRAME, 7_680, 960).unwrap();
+        let geometry = adjust(&LIMITS, request(48_000, FRAME, 7_680, 960)).unwrap();
         assert_eq!(geometry, Geometry::new(960, 8).unwrap());
     }
 
@@ -478,7 +603,9 @@ mod tests {
     fn sizes_are_held_to_the_limits() {
         // A block under a millisecond grows to one.
         assert_eq!(
-            adjust(&LIMITS, RATE, FRAME, 0, 10).unwrap().block_frames(),
+            adjust(&LIMITS, request(RATE, FRAME, 0, 10))
+                .unwrap()
+                .block_frames(),
             49
         );
         // The shortest block is the rate times the minimum milliseconds, rounded up.
@@ -487,44 +614,58 @@ mod tests {
             ..LIMITS
         };
         assert_eq!(
-            adjust(&five_milliseconds, 48_000, FRAME, 0, 10)
+            adjust(&five_milliseconds, request(48_000, FRAME, 0, 10))
                 .unwrap()
                 .block_frames(),
             240
         );
         // A block too large for two in 64 KiB shrinks to half of it.
         assert_eq!(
-            adjust(&LIMITS, RATE, FRAME, 0, 60_000)
+            adjust(&LIMITS, request(RATE, FRAME, 0, 60_000))
                 .unwrap()
                 .block_frames(),
             8_192
         );
         // A ring of one block grows to two.
-        assert_eq!(adjust(&LIMITS, RATE, FRAME, 900, 960).unwrap().blocks(), 2);
+        assert_eq!(
+            adjust(&LIMITS, request(RATE, FRAME, 900, 960))
+                .unwrap()
+                .blocks(),
+            2
+        );
         // A ring past 64 KiB shrinks to fit.
-        let big = adjust(&LIMITS, RATE, FRAME, 1_000_000, 960).unwrap();
+        let big = adjust(&LIMITS, request(RATE, FRAME, 1_000_000, 960)).unwrap();
         assert_eq!(big.blocks(), 17);
         // Small blocks stop at the descriptor budget.
         assert_eq!(
-            adjust(&LIMITS, RATE, FRAME, 16_000, 49).unwrap().blocks(),
+            adjust(&LIMITS, request(RATE, FRAME, 16_000, 49))
+                .unwrap()
+                .blocks(),
             64
         );
         // A ring between whole blocks goes to the nearest.
         assert_eq!(
-            adjust(&LIMITS, RATE, FRAME, 2_500, 1_000).unwrap().blocks(),
+            adjust(&LIMITS, request(RATE, FRAME, 2_500, 1_000))
+                .unwrap()
+                .blocks(),
             3
         );
         assert_eq!(
-            adjust(&LIMITS, RATE, FRAME, 2_400, 1_000).unwrap().blocks(),
+            adjust(&LIMITS, request(RATE, FRAME, 2_400, 1_000))
+                .unwrap()
+                .blocks(),
             2
         );
     }
 
     #[test]
     fn impossible_limits_are_refused_by_cause() {
-        assert_eq!(adjust(&LIMITS, 0, FRAME, 0, 0), Err(AdjustError::ZeroRate));
         assert_eq!(
-            adjust(&LIMITS, RATE, 0, 0, 0),
+            adjust(&LIMITS, request(0, FRAME, 0, 0)),
+            Err(AdjustError::ZeroRate)
+        );
+        assert_eq!(
+            adjust(&LIMITS, request(RATE, 0, 0, 0)),
             Err(AdjustError::ZeroFrameBytes)
         );
         let tight = Limits {
@@ -532,7 +673,7 @@ mod tests {
             ..LIMITS
         };
         assert_eq!(
-            adjust(&tight, RATE, FRAME, 0, 0),
+            adjust(&tight, request(RATE, FRAME, 0, 0)),
             Err(AdjustError::NoBlockFits)
         );
         // The most blocks must reach the fewest, which is at least 2: equal is accepted, one
@@ -543,13 +684,18 @@ mod tests {
                 maximum_ring_blocks: fewest,
                 ..LIMITS
             };
-            assert_eq!(adjust(&limits, RATE, FRAME, 0, 0).unwrap().blocks(), fewest);
+            assert_eq!(
+                adjust(&limits, request(RATE, FRAME, 0, 0))
+                    .unwrap()
+                    .blocks(),
+                fewest
+            );
             let below = Limits {
                 maximum_ring_blocks: fewest - 1,
                 ..limits
             };
             assert_eq!(
-                adjust(&below, RATE, FRAME, 0, 0),
+                adjust(&below, request(RATE, FRAME, 0, 0)),
                 Err(AdjustError::TooFewBlocksAllowed)
             );
         }
@@ -559,7 +705,9 @@ mod tests {
             ..LIMITS
         };
         assert_eq!(
-            adjust(&one_size, RATE, FRAME, 0, 0).unwrap().block_frames(),
+            adjust(&one_size, request(RATE, FRAME, 0, 0))
+                .unwrap()
+                .block_frames(),
             49
         );
         let one_more = Limits {
@@ -567,9 +715,38 @@ mod tests {
             ..one_size
         };
         assert_eq!(
-            adjust(&one_more, RATE, FRAME, 0, 0),
+            adjust(&one_more, request(RATE, FRAME, 0, 0)),
             Err(AdjustError::NoBlockFits)
         );
+    }
+
+    #[test]
+    fn a_request_answers_what_it_was_given() {
+        assert_eq!(Request::new(), Request::default());
+        let empty = Request::new();
+        assert_eq!(empty.rate_hertz(), 0);
+        assert_eq!(empty.frame_bytes(), 0);
+        assert_eq!(empty.ring_frames(), 0);
+        assert_eq!(empty.block_frames(), 0);
+        let filled = Request::new()
+            .with_rate_hertz(48_000)
+            .with_frame_bytes(4)
+            .with_ring_frames(7_680)
+            .with_block_frames(960);
+        assert_eq!(filled.rate_hertz(), 48_000);
+        assert_eq!(filled.frame_bytes(), 4);
+        assert_eq!(filled.ring_frames(), 7_680);
+        assert_eq!(filled.block_frames(), 960);
+    }
+
+    #[test]
+    fn the_value_types_hash() {
+        fn hash<T: core::hash::Hash>() {}
+        hash::<Limits>();
+        hash::<Geometry>();
+        hash::<Placement>();
+        hash::<Finished>();
+        hash::<Request>();
     }
 
     #[test]
@@ -654,7 +831,8 @@ mod tests {
             for frame_bytes in [2, 4] {
                 for ring in sizes {
                     for block in sizes {
-                        let geometry = adjust(&LIMITS, rate, frame_bytes, ring, block).unwrap();
+                        let geometry =
+                            adjust(&LIMITS, request(rate, frame_bytes, ring, block)).unwrap();
                         assert!(
                             limits_accept(rate, frame_bytes, geometry),
                             "{rate} {frame_bytes} {ring} {block} -> {geometry:?}"
