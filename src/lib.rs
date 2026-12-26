@@ -31,6 +31,47 @@
 //!    source describes; and `drivers/dma/dw-axi-dmac/` for which configuration layout the JH7110's
 //!    engine uses.
 
+//! # Examples
+//!
+//! A driver picks the converter's rate, adjusts a ring, and writes, starts and polls it:
+//!
+//! ```
+//! use jh7110_audio_output::converter::{core_clock_hertz, nearest_divider, sample_rate_hertz};
+//! use jh7110_audio_output::direct_memory_access::{ChainLayout, LoopingChain};
+//! use jh7110_audio_output::ring::{adjust, Limits, Request, Ring, MAXIMUM_RING_BLOCKS};
+//!
+//! let core = core_clock_hertz(1_188_000_000, 8, 12).unwrap();
+//! let divider = nearest_divider(core, 48_000);
+//! let rate = sample_rate_hertz(core, divider) as u32;
+//! let limits = Limits {
+//!     minimum_block_milliseconds: 1,
+//!     minimum_ring_blocks: 2,
+//!     maximum_ring_bytes: 65_536,
+//!     maximum_block_frames: 65_536,
+//!     maximum_ring_blocks: MAXIMUM_RING_BLOCKS,
+//! };
+//! let request = Request::new().with_rate_hertz(rate).with_frame_bytes(4);
+//! let geometry = adjust(&limits, request).unwrap();
+//! let region = 0x8000_0000;
+//! let layout = ChainLayout::new()
+//!     .with_region_base_physical_address(region)
+//!     .with_region_size_bytes(0x1_0000)
+//!     .with_descriptors_physical_address(region)
+//!     .with_ring_physical_address(region + 0x1000)
+//!     .with_block_frames(geometry.block_frames())
+//!     .with_blocks(geometry.blocks());
+//! let chain = LoopingChain::new(layout).unwrap();
+//! let mut ring = Ring::new(geometry);
+//! let _ = ring.write(geometry.block_frames());
+//! ring.start();
+//! let source = chain.block_physical_address(1).unwrap() + 4;
+//! let slot = chain.block_in_flight(source).unwrap();
+//! assert_eq!(ring.engine_at(slot).unwrap().count, 1);
+//! let position = ring.position();
+//! assert_eq!(position.played_frames(), u64::from(geometry.block_frames()));
+//! assert_eq!(position.silence_frames(), 0);
+//! ```
+
 //! # BUGS
 //!
 //! - Nothing here has run on a board. Only a board can answer which half of a stereo word is

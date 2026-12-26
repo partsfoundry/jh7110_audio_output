@@ -18,6 +18,10 @@ sentence beside it.
 - Derive `Hash` on `Channel`, `Descriptor` and `LoopingChain`, and order `Channel`, so a caller can use them as keys.
 - Split `ChainError::BlockSize`, `NotAligned` and `OutsideRegion` into `ZeroBlockFrames`, `TooManyBlockFrames`, `DescriptorsNotAligned`, `RingNotAligned`, `DescriptorsOutsideRegion` and `RingOutsideRegion`, so an error names the one cause to fix.
 - Add `ChainLayout`, take it in `LoopingChain::new`, and add `ChainError::MissingRegionBase`, `MissingRegionSize`, `MissingDescriptors`, `MissingRing`, `MissingBlockFrames` and `MissingBlocks`, so a layout names what six bare numbers could swap and an error names the value left out.
+- Add `ring::FrameRun` as the type of `ring::Placement.first`, so a caller reads the slot and length by name.
+- Add `ring::Position` and return it from `ring::Ring::position`, so a caller cannot swap the counts.
+- Return `Result` from `ring::Ring::engine_at`, with `ring::EngineSlotError::PastRing` for a slot at or past the ring's block count, so a caller reads the refusal by name.
+- Mark `ring::Ring::write` `#[must_use]`, so a caller never ignores a write that took fewer frames than the caller offered.
 
 ## 0.1.0-pre.2
 

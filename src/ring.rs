@@ -361,15 +361,36 @@ pub const fn adjust(limits: &Limits, request: Request) -> Result<Geometry, Adjus
 /// 64-bit count.
 pub const MAXIMUM_COUNT: u64 = (1 << 63) - 1;
 
-/// **Where an accepted write's frames go**: `frames` frames, the first `first.1` of them at frame
-/// slot `first.0` of the ring and the rest at slot 0. Slots count frames, not bytes.
+/// A run of frames in the ring, by the frame slot it starts at and its length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FrameRun {
+    slot: u32,
+    frames: u32,
+}
+
+impl FrameRun {
+    /// The frame slot the run starts at.
+    #[must_use]
+    pub const fn slot(self) -> u32 {
+        self.slot
+    }
+
+    /// The frames in the run.
+    #[must_use]
+    pub const fn frames(self) -> u32 {
+        self.frames
+    }
+}
+
+/// **Where an accepted write's frames go**: `frames` frames, the first `first.frames()` of them at
+/// frame slot `first.slot()` of the ring and the rest at slot 0. Slots count frames, not bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct Placement {
     /// The frames accepted, which may be fewer than offered.
     pub frames: u32,
     /// The slot and length of the first run.
-    pub first: (u32, u32),
+    pub first: FrameRun,
     /// The length of the wrapped run, which starts at slot 0; 0 when the write does not wrap.
     pub wrapped: u32,
 }
@@ -385,7 +406,62 @@ pub struct Finished {
     pub count: u32,
 }
 
+/// Why [`Ring::engine_at`] refused a slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EngineSlotError {
+    /// The slot is the ring's block count or more.
+    PastRing,
+}
+
+impl core::fmt::Display for EngineSlotError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::PastRing => "the slot is past the ring's last block",
+        })
+    }
+}
+
+impl core::error::Error for EngineSlotError {}
+
+/// **The position**: the client's frames played and the silence played, each counted when its
+/// block finishes. Their sum is every frame played since playback started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Position {
+    played_frames: u64,
+    silence_frames: u64,
+}
+
+impl Position {
+    /// The client's frames played.
+    #[must_use]
+    pub const fn played_frames(self) -> u64 {
+        self.played_frames
+    }
+
+    /// The frames played as silence.
+    #[must_use]
+    pub const fn silence_frames(self) -> u64 {
+        self.silence_frames
+    }
+}
+
 /// **One open ring's accounting**.
+///
+/// ```
+/// use jh7110_audio_output::ring::{Geometry, Ring};
+///
+/// let geometry = Geometry::new(100, 4).unwrap();
+/// let mut ring = Ring::new(geometry);
+/// assert_eq!(ring.free_frames(), 400);
+/// ring.start();
+/// assert!(ring.is_running());
+/// assert_eq!(ring.in_flight_slot(), 0);
+/// assert_eq!(ring.free_frames(), 300);
+/// ring.stop();
+/// assert!(!ring.is_running());
+/// assert_eq!(ring.free_frames(), ring.geometry().ring_frames());
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ring {
     geometry: Geometry,
@@ -445,6 +521,21 @@ impl Ring {
     /// go. The driver copies them there. While stopped, a driver refuses a write past the free
     /// frames before calling this; while running, the driver holds the rest and offers it again
     /// after the next finished block.
+    ///
+    /// ```
+    /// use jh7110_audio_output::ring::{Geometry, Ring};
+    ///
+    /// let mut ring = Ring::new(Geometry::new(100, 4).unwrap());
+    /// let _ = ring.write(150);
+    /// ring.start();
+    /// ring.engine_at(1).unwrap();
+    /// let placement = ring.write(300);
+    /// assert_eq!(placement.frames, 300);
+    /// assert_eq!(placement.first.slot(), 200);
+    /// assert_eq!(placement.first.frames(), 200);
+    /// assert_eq!(placement.wrapped, 100);
+    /// ```
+    #[must_use = "a write may take fewer frames than it was offered"]
     pub const fn write(&mut self, frames: u32) -> Placement {
         let free = self.free_frames();
         let frames = if frames < free { frames } else { free };
@@ -455,7 +546,10 @@ impl Ring {
         self.written_end += frames as u64;
         Placement {
             frames,
-            first: (slot, first),
+            first: FrameRun {
+                slot,
+                frames: first,
+            },
             wrapped: frames - first,
         }
     }
@@ -498,14 +592,33 @@ impl Ring {
     /// (`LoopingChain::block_in_flight`). A slot equal
     /// to the one in flight means no block finished; an engine that lapped the whole ring between
     /// two calls is not seen (see the crate's BUGS).
-    pub const fn engine_at(&mut self, engine_slot: u32) -> Finished {
+    ///
+    /// ```
+    /// use jh7110_audio_output::ring::{EngineSlotError, Geometry, Ring};
+    ///
+    /// let mut ring = Ring::new(Geometry::new(100, 4).unwrap());
+    /// ring.start();
+    /// let finished = ring.engine_at(1).unwrap();
+    /// assert_eq!(finished.first_slot, 0);
+    /// assert_eq!(finished.count, 1);
+    /// assert_eq!(ring.engine_at(4), Err(EngineSlotError::PastRing));
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`EngineSlotError::PastRing`] when `engine_slot` is the ring's block count or more, even
+    /// while playback is stopped. A refusal changes nothing in the ring.
+    pub const fn engine_at(&mut self, engine_slot: u32) -> Result<Finished, EngineSlotError> {
         let blocks = self.geometry.blocks;
         let first_slot = self.in_flight_slot();
-        if !self.running || engine_slot >= blocks {
-            return Finished {
+        if engine_slot >= blocks {
+            return Err(EngineSlotError::PastRing);
+        }
+        if !self.running {
+            return Ok(Finished {
                 first_slot,
                 count: 0,
-            };
+            });
         }
         let count = (engine_slot + blocks - first_slot) % blocks;
         let block = self.geometry.block_frames;
@@ -517,7 +630,7 @@ impl Ring {
             self.enter_flight(self.in_flight_start + block as u64);
             done += 1;
         }
-        Finished { first_slot, count }
+        Ok(Finished { first_slot, count })
     }
 
     /// **Playback stops, once the block in flight has finished**: the engine halted, the ring
@@ -532,9 +645,24 @@ impl Ring {
 
     /// **The position**: the client's frames played and the silence played, each counted when its
     /// block finishes. Their sum is every frame played since playback started.
+    ///
+    /// ```
+    /// use jh7110_audio_output::ring::{Geometry, Ring};
+    ///
+    /// let mut ring = Ring::new(Geometry::new(100, 4).unwrap());
+    /// let _ = ring.write(150);
+    /// ring.start();
+    /// ring.engine_at(1).unwrap();
+    /// let position = ring.position();
+    /// assert_eq!(position.played_frames(), 100);
+    /// assert_eq!(position.silence_frames(), 0);
+    /// ```
     #[must_use]
-    pub const fn position(&self) -> (u64, u64) {
-        (self.played_frames, self.silence_frames)
+    pub const fn position(&self) -> Position {
+        Position {
+            played_frames: self.played_frames,
+            silence_frames: self.silence_frames,
+        }
     }
 }
 
@@ -744,8 +872,10 @@ mod tests {
         fn hash<T: core::hash::Hash>() {}
         hash::<Limits>();
         hash::<Geometry>();
+        hash::<FrameRun>();
         hash::<Placement>();
         hash::<Finished>();
+        hash::<Position>();
         hash::<Request>();
     }
 
@@ -796,6 +926,10 @@ mod tests {
         assert_eq!(
             AdjustError::NoBlockFits.to_string(),
             "no block length meets the limits at this rate and frame size"
+        );
+        assert_eq!(
+            EngineSlotError::PastRing.to_string(),
+            "the slot is past the ring's last block"
         );
     }
 
@@ -861,7 +995,10 @@ mod tests {
             placement,
             Placement {
                 frames: 250,
-                first: (0, 250),
+                first: FrameRun {
+                    slot: 0,
+                    frames: 250
+                },
                 wrapped: 0
             }
         );
@@ -871,7 +1008,10 @@ mod tests {
             placement,
             Placement {
                 frames: 150,
-                first: (250, 150),
+                first: FrameRun {
+                    slot: 250,
+                    frames: 150
+                },
                 wrapped: 0
             }
         );
@@ -882,90 +1022,141 @@ mod tests {
     #[test]
     fn a_full_ring_plays_without_silence() {
         let mut ring = small_ring();
-        ring.write(400);
+        let _ = ring.write(400);
         ring.start();
         assert_eq!(ring.free_frames(), 0);
         assert_eq!(
-            ring.engine_at(1),
+            ring.engine_at(1).unwrap(),
             Finished {
                 first_slot: 0,
                 count: 1
             }
         );
-        assert_eq!(ring.position(), (100, 0));
+        assert_eq!(
+            ring.position(),
+            Position {
+                played_frames: 100,
+                silence_frames: 0
+            }
+        );
         // Block 0's slot is free again, and a write wraps into it.
         assert_eq!(ring.free_frames(), 100);
         assert_eq!(
             ring.write(100),
             Placement {
                 frames: 100,
-                first: (0, 100),
+                first: FrameRun {
+                    slot: 0,
+                    frames: 100
+                },
                 wrapped: 0
             }
         );
         assert_eq!(
-            ring.engine_at(3),
+            ring.engine_at(3).unwrap(),
             Finished {
                 first_slot: 1,
                 count: 2
             }
         );
-        assert_eq!(ring.position(), (300, 0));
         assert_eq!(
-            ring.engine_at(0),
+            ring.position(),
+            Position {
+                played_frames: 300,
+                silence_frames: 0
+            }
+        );
+        assert_eq!(
+            ring.engine_at(0).unwrap(),
             Finished {
                 first_slot: 3,
                 count: 1
             }
         );
         assert_eq!(
-            ring.engine_at(1),
+            ring.engine_at(1).unwrap(),
             Finished {
                 first_slot: 0,
                 count: 1
             }
         );
-        assert_eq!(ring.position(), (500, 0));
+        assert_eq!(
+            ring.position(),
+            Position {
+                played_frames: 500,
+                silence_frames: 0
+            }
+        );
     }
 
     #[test]
     fn a_late_client_counts_silence() {
         let mut ring = small_ring();
-        ring.write(150);
+        let _ = ring.write(150);
         ring.start();
         // Block 0 is the client's; block 1 holds 50 of its frames when it enters flight.
-        ring.engine_at(1);
-        assert_eq!(ring.position(), (100, 0));
+        ring.engine_at(1).unwrap();
+        assert_eq!(
+            ring.position(),
+            Position {
+                played_frames: 100,
+                silence_frames: 0
+            }
+        );
         // A write now cannot reach block 1, which is in flight: it starts at block 2.
         assert_eq!(
             ring.write(10),
             Placement {
                 frames: 10,
-                first: (200, 10),
+                first: FrameRun {
+                    slot: 200,
+                    frames: 10
+                },
                 wrapped: 0
             }
         );
-        ring.engine_at(2);
-        assert_eq!(ring.position(), (150, 50));
-        ring.engine_at(3);
-        assert_eq!(ring.position(), (160, 140));
+        ring.engine_at(2).unwrap();
+        assert_eq!(
+            ring.position(),
+            Position {
+                played_frames: 150,
+                silence_frames: 50
+            }
+        );
+        ring.engine_at(3).unwrap();
+        assert_eq!(
+            ring.position(),
+            Position {
+                played_frames: 160,
+                silence_frames: 140
+            }
+        );
         // Nothing written: whole blocks of silence, the ring looping.
-        ring.engine_at(1);
-        assert_eq!(ring.position(), (160, 340));
-        let (played, silence) = ring.position();
-        assert_eq!(played + silence, 5 * 100);
+        ring.engine_at(1).unwrap();
+        assert_eq!(
+            ring.position(),
+            Position {
+                played_frames: 160,
+                silence_frames: 340
+            }
+        );
+        let position = ring.position();
+        assert_eq!(
+            position.played_frames() + position.silence_frames(),
+            5 * 100
+        );
     }
 
     #[test]
     fn a_write_wraps_in_two_runs() {
         let mut ring = small_ring();
-        ring.write(400);
+        let _ = ring.write(400);
         ring.start();
-        ring.engine_at(3);
+        ring.engine_at(3).unwrap();
         // Blocks 0 to 2 are free: 300 frames from slot 0.
         assert_eq!(ring.free_frames(), 300);
-        ring.write(250);
-        ring.engine_at(1);
+        let _ = ring.write(250);
+        ring.engine_at(1).unwrap();
         // Blocks 3 and 0 finished; block 1 is in flight. The free run is slots 250 to 399, then
         // block 0 again: 250 frames, wrapping.
         assert_eq!(ring.free_frames(), 250);
@@ -974,19 +1165,25 @@ mod tests {
             placement,
             Placement {
                 frames: 200,
-                first: (250, 150),
+                first: FrameRun {
+                    slot: 250,
+                    frames: 150
+                },
                 wrapped: 50
             }
         );
         let mut wrapping = small_ring();
-        wrapping.write(350);
+        let _ = wrapping.write(350);
         wrapping.start();
-        wrapping.engine_at(2);
+        wrapping.engine_at(2).unwrap();
         assert_eq!(
             wrapping.write(100),
             Placement {
                 frames: 100,
-                first: (350, 50),
+                first: FrameRun {
+                    slot: 350,
+                    frames: 50
+                },
                 wrapped: 50
             }
         );
@@ -997,27 +1194,62 @@ mod tests {
         let mut ring = small_ring();
         ring.start();
         assert!(ring.is_running());
-        ring.engine_at(2);
-        assert_eq!(ring.position(), (0, 200));
+        ring.engine_at(2).unwrap();
+        assert_eq!(
+            ring.position(),
+            Position {
+                played_frames: 0,
+                silence_frames: 200
+            }
+        );
         ring.stop();
         assert!(!ring.is_running());
-        assert_eq!(ring.position(), (0, 200));
+        assert_eq!(
+            ring.position(),
+            Position {
+                played_frames: 0,
+                silence_frames: 200
+            }
+        );
         assert_eq!(ring.free_frames(), 400);
-        assert_eq!(ring.engine_at(1).count, 0);
-        ring.write(100);
+        assert_eq!(ring.engine_at(1).unwrap().count, 0);
+        let _ = ring.write(100);
         ring.start();
-        assert_eq!(ring.position(), (0, 0));
-        ring.engine_at(1);
-        assert_eq!(ring.position(), (100, 0));
+        assert_eq!(
+            ring.position(),
+            Position {
+                played_frames: 0,
+                silence_frames: 0
+            }
+        );
+        ring.engine_at(1).unwrap();
+        assert_eq!(
+            ring.position(),
+            Position {
+                played_frames: 100,
+                silence_frames: 0
+            }
+        );
     }
 
     #[test]
-    fn the_same_slot_and_a_bad_slot_finish_nothing() {
+    fn a_slot_past_the_ring_is_refused() {
         let mut ring = small_ring();
-        ring.start();
-        assert_eq!(ring.engine_at(0).count, 0);
-        assert_eq!(ring.engine_at(4).count, 0);
-        assert_eq!(ring.position(), (0, 0));
+        for running in [false, true] {
+            if running {
+                ring.start();
+            } else {
+                ring.stop();
+            }
+            let before = ring;
+            let in_flight = ring.in_flight_slot();
+            for slot in [ring.geometry().blocks(), u32::MAX] {
+                assert_eq!(ring.engine_at(slot), Err(EngineSlotError::PastRing));
+                assert_eq!(ring, before);
+            }
+            assert_eq!(ring.engine_at(in_flight).unwrap().count, 0);
+            assert_eq!(ring, before);
+        }
     }
 
     #[test]
