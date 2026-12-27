@@ -16,7 +16,7 @@ Region: 1 src/direct_memory_access.rs region_contains sha256:7bf205380c4767193b9
 diff --git a/src/direct_memory_access.rs b/src/direct_memory_access.rs
 --- a/src/direct_memory_access.rs
 +++ b/src/direct_memory_access.rs
-@@ -373,7 +373,7 @@
+@@ -374,7 +374,7 @@
      length: u64,
  ) -> bool {
      match (physical_address.checked_add(length), base.checked_add(size)) {

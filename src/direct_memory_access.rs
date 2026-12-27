@@ -87,24 +87,24 @@ pub const MAXIMUM_BLOCK_ITEMS: u32 = 65_536;
 
 /// **The global configuration register**, offset `0x10`, Zephyr's `DMA_DW_AXI_CFGREG`.
 #[doc(alias = "DMA_DW_AXI_CFGREG")]
-pub const CONFIGURATION: u32 = 0x10;
-/// Bit 0 of [`CONFIGURATION`]: the engine runs. Zephyr's `DMA_DW_AXI_CFG_EN`.
+pub const CONFIGURATION_REGISTER: u32 = 0x10;
+/// Bit 0 of [`CONFIGURATION_REGISTER`]: the engine runs. Zephyr's `DMA_DW_AXI_CFG_EN`.
 #[doc(alias = "DMA_DW_AXI_CFG_EN")]
 pub const CONFIGURATION_ENABLE: u64 = 1;
-/// Bit 1 of [`CONFIGURATION`]: the engine raises interrupts. Zephyr's `DMA_DW_AXI_CFG_INT_EN`.
+/// Bit 1 of [`CONFIGURATION_REGISTER`]: the engine raises interrupts. Zephyr's `DMA_DW_AXI_CFG_INT_EN`.
 #[doc(alias = "DMA_DW_AXI_CFG_INT_EN")]
 pub const CONFIGURATION_INTERRUPT_ENABLE: u64 = 1 << 1;
 
 /// **The channel enable register**, offset `0x18`, Zephyr's `DMA_DW_AXI_CHENREG`. Bit `n` enables
 /// channel `n`; a store changes bit `n` only if bit `8 + n`, its write enable, is set too.
 #[doc(alias = "DMA_DW_AXI_CHENREG")]
-pub const CHANNEL_ENABLE: u32 = 0x18;
+pub const CHANNEL_ENABLE_REGISTER: u32 = 0x18;
 
 /// **The engine's reset register**, offset `0x58`, Zephyr's `DMA_DW_AXI_RESETREG`.
 #[doc(alias = "DMA_DW_AXI_RESETREG")]
-pub const RESET: u32 = 0x58;
+pub const RESET_REGISTER: u32 = 0x58;
 
-/// The value for [`CHANNEL_ENABLE`] that enables `channel`: its bit and its write-enable bit.
+/// The value for [`CHANNEL_ENABLE_REGISTER`] that enables `channel`: its bit and its write-enable bit.
 /// Zephyr's `CH_EN`.
 ///
 /// ```
@@ -119,7 +119,7 @@ pub const fn channel_enable(channel: Channel) -> u64 {
     (1 << (8 + channel.0)) | (1 << channel.0)
 }
 
-/// The value for [`CHANNEL_ENABLE`] that disables `channel`: its write-enable bit alone.
+/// The value for [`CHANNEL_ENABLE_REGISTER`] that disables `channel`: its write-enable bit alone.
 ///
 /// ```
 /// use jh7110_audio_output::direct_memory_access::{channel_disable, Channel};
@@ -132,7 +132,7 @@ pub const fn channel_disable(channel: Channel) -> u64 {
     1 << (8 + channel.0)
 }
 
-/// **Whether `channel` still runs**, from a read of [`CHANNEL_ENABLE`]: its enable bit, which the
+/// **Whether `channel` still runs**, from a read of [`CHANNEL_ENABLE_REGISTER`]: its enable bit, which the
 /// engine clears once a disabled channel has finished its last burst and gone idle. Linux's
 /// `dma_chan_terminate_all` polls the same bit (`BIT(chan->id) << DMAC_CHAN_EN_SHIFT`, shift 0)
 /// after its disable store.
@@ -160,32 +160,33 @@ const fn channel_register(channel: Channel, offset: u32) -> u32 {
     0x100 + 0x100 * channel.0 + offset
 }
 
-/// **`channel`'s source address**, Linux's `CH_SAR` at channel offset `0x000`: the address the
-/// engine reads its next item from, which moves through a block as the engine reads it.
+/// **`channel`'s source address register**, Linux's `CH_SAR` at channel offset `0x000`: the
+/// register's offset; the register holds the address the engine reads its next item from, which
+/// moves through a block as the engine reads it.
 ///
 /// ```
-/// use jh7110_audio_output::direct_memory_access::{channel_source_physical_address, Channel};
+/// use jh7110_audio_output::direct_memory_access::{channel_source_address_register, Channel};
 ///
 /// let channel = Channel::new(1).unwrap();
-/// assert_eq!(channel_source_physical_address(channel), 0x200);
+/// assert_eq!(channel_source_address_register(channel), 0x200);
 /// ```
 #[doc(alias = "CH_SAR")]
 #[must_use]
-pub const fn channel_source_physical_address(channel: Channel) -> u32 {
+pub const fn channel_source_address_register(channel: Channel) -> u32 {
     channel_register(channel, 0x000)
 }
 
 /// **`channel`'s configuration word**, Zephyr's `DMA_DW_AXI_CH_CFG`, 64 bits.
 ///
 /// ```
-/// use jh7110_audio_output::direct_memory_access::{channel_configuration, Channel};
+/// use jh7110_audio_output::direct_memory_access::{channel_configuration_register, Channel};
 ///
 /// let channel = Channel::new(1).unwrap();
-/// assert_eq!(channel_configuration(channel), 0x220);
+/// assert_eq!(channel_configuration_register(channel), 0x220);
 /// ```
 #[doc(alias = "DMA_DW_AXI_CH_CFG")]
 #[must_use]
-pub const fn channel_configuration(channel: Channel) -> u32 {
+pub const fn channel_configuration_register(channel: Channel) -> u32 {
     channel_register(channel, 0x20)
 }
 
@@ -193,14 +194,14 @@ pub const fn channel_configuration(channel: Channel) -> u32 {
 /// descriptor from.
 ///
 /// ```
-/// use jh7110_audio_output::direct_memory_access::{channel_link_pointer, Channel};
+/// use jh7110_audio_output::direct_memory_access::{channel_link_pointer_register, Channel};
 ///
 /// let channel = Channel::new(1).unwrap();
-/// assert_eq!(channel_link_pointer(channel), 0x228);
+/// assert_eq!(channel_link_pointer_register(channel), 0x228);
 /// ```
 #[doc(alias = "DMA_DW_AXI_CH_LLP")]
 #[must_use]
-pub const fn channel_link_pointer(channel: Channel) -> u32 {
+pub const fn channel_link_pointer_register(channel: Channel) -> u32 {
     channel_register(channel, 0x28)
 }
 
@@ -208,28 +209,28 @@ pub const fn channel_link_pointer(channel: Channel) -> u32 {
 /// events the status register records.
 ///
 /// ```
-/// use jh7110_audio_output::direct_memory_access::{channel_interrupt_status_enable, Channel};
+/// use jh7110_audio_output::direct_memory_access::{channel_interrupt_status_enable_register, Channel};
 ///
 /// let channel = Channel::new(1).unwrap();
-/// assert_eq!(channel_interrupt_status_enable(channel), 0x280);
+/// assert_eq!(channel_interrupt_status_enable_register(channel), 0x280);
 /// ```
 #[doc(alias = "DMA_DW_AXI_CH_INTSTATUS_ENABLEREG")]
 #[must_use]
-pub const fn channel_interrupt_status_enable(channel: Channel) -> u32 {
+pub const fn channel_interrupt_status_enable_register(channel: Channel) -> u32 {
     channel_register(channel, 0x80)
 }
 
 /// **`channel`'s interrupt status**, Zephyr's `DMA_DW_AXI_CH_INTSTATUS`.
 ///
 /// ```
-/// use jh7110_audio_output::direct_memory_access::{channel_interrupt_status, Channel};
+/// use jh7110_audio_output::direct_memory_access::{channel_interrupt_status_register, Channel};
 ///
 /// let channel = Channel::new(1).unwrap();
-/// assert_eq!(channel_interrupt_status(channel), 0x288);
+/// assert_eq!(channel_interrupt_status_register(channel), 0x288);
 /// ```
 #[doc(alias = "DMA_DW_AXI_CH_INTSTATUS")]
 #[must_use]
-pub const fn channel_interrupt_status(channel: Channel) -> u32 {
+pub const fn channel_interrupt_status_register(channel: Channel) -> u32 {
     channel_register(channel, 0x88)
 }
 
@@ -237,14 +238,14 @@ pub const fn channel_interrupt_status(channel: Channel) -> u32 {
 /// recorded events raise the interrupt line.
 ///
 /// ```
-/// use jh7110_audio_output::direct_memory_access::{channel_interrupt_signal_enable, Channel};
+/// use jh7110_audio_output::direct_memory_access::{channel_interrupt_signal_enable_register, Channel};
 ///
 /// let channel = Channel::new(1).unwrap();
-/// assert_eq!(channel_interrupt_signal_enable(channel), 0x290);
+/// assert_eq!(channel_interrupt_signal_enable_register(channel), 0x290);
 /// ```
 #[doc(alias = "DMA_DW_AXI_CH_INTSIGNAL_ENABLEREG")]
 #[must_use]
-pub const fn channel_interrupt_signal_enable(channel: Channel) -> u32 {
+pub const fn channel_interrupt_signal_enable_register(channel: Channel) -> u32 {
     channel_register(channel, 0x90)
 }
 
@@ -252,14 +253,14 @@ pub const fn channel_interrupt_signal_enable(channel: Channel) -> u32 {
 /// status bit.
 ///
 /// ```
-/// use jh7110_audio_output::direct_memory_access::{channel_interrupt_clear, Channel};
+/// use jh7110_audio_output::direct_memory_access::{channel_interrupt_clear_register, Channel};
 ///
 /// let channel = Channel::new(1).unwrap();
-/// assert_eq!(channel_interrupt_clear(channel), 0x298);
+/// assert_eq!(channel_interrupt_clear_register(channel), 0x298);
 /// ```
 #[doc(alias = "DMA_DW_AXI_CH_INTCLEARREG")]
 #[must_use]
-pub const fn channel_interrupt_clear(channel: Channel) -> u32 {
+pub const fn channel_interrupt_clear_register(channel: Channel) -> u32 {
     channel_register(channel, 0x98)
 }
 
@@ -269,7 +270,7 @@ pub const INTERRUPT_BLOCK_DONE: u64 = 1;
 
 /// Every error interrupt bit, 14:5 and 21:16. Zephyr's `DMA_DW_AXI_IRQ_ALL_ERR`.
 #[doc(alias = "DMA_DW_AXI_IRQ_ALL_ERR")]
-pub const INTERRUPT_ERRORS: u64 = (0x3ff << 5) | (0x3f << 16);
+pub const INTERRUPT_ERROR_MASK: u64 = (0x3ff << 5) | (0x3f << 16);
 
 /// Bits 1:0 and 3:2 of the channel configuration word, source and destination multi-block type;
 /// 3 is a linked list of descriptors. Zephyr's `MULTI_BLK_LLI`.
@@ -562,9 +563,9 @@ impl ChainLayout {
     }
 }
 
-/// **The looping chain**: `blocks` descriptors at `descriptors`, descriptor `i` moving block `i`
-/// of the ring at `ring` to the converter's sample port and linking to descriptor `i + 1`, the
-/// last linking to the first. Every source and descriptor address it hands the engine lies in the
+/// **The looping chain**: `blocks` descriptors at `descriptors_physical_address`, descriptor `i`
+/// moving block `i` of the ring at `ring_physical_address` to the converter's sample port and
+/// linking to descriptor `i + 1`, the last linking to the first. Every source and descriptor address it hands the engine lies in the
 /// DMA region it was built for, which is how the driver keeps its DMA reads inside its own region;
 /// the one destination is the converter's sample port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -768,7 +769,7 @@ impl LoopingChain {
         };
         Some(Descriptor {
             source: self.block_physical_address_at(index),
-            destination: converter::BASE_PHYSICAL_ADDRESS + converter::SAMPLE_PORT as u64,
+            destination: converter::BASE_PHYSICAL_ADDRESS + converter::SAMPLE_PORT_REGISTER as u64,
             items: self.block_frames,
             next: self.descriptor_physical_address_at(next),
             control: PLAYBACK_CONTROL,
@@ -812,7 +813,7 @@ impl LoopingChain {
     }
 
     /// **The block the engine is reading**, from `source_physical_address`, the value of the
-    /// channel's source address ([`channel_source_physical_address`]); `None` for an address
+    /// channel's source address ([`channel_source_address_register`]); `None` for an address
     /// outside the ring.
     ///
     /// An address inside block `i` past its first frame is block `i`. An address on the boundary
@@ -858,7 +859,7 @@ impl LoopingChain {
     /// and a 64-bit value. The descriptors must already be in memory.
     ///
     /// ```
-    /// use jh7110_audio_output::direct_memory_access::{CHANNEL, CHANNEL_ENABLE, ChainLayout, LoopingChain};
+    /// use jh7110_audio_output::direct_memory_access::{CHANNEL, CHANNEL_ENABLE_REGISTER, ChainLayout, LoopingChain};
     ///
     /// let region = 0x8000_0000;
     /// let layout = ChainLayout::new()
@@ -869,24 +870,24 @@ impl LoopingChain {
     ///     .with_block_frames(960)
     ///     .with_blocks(8);
     /// let chain = LoopingChain::new(layout).unwrap();
-    /// assert_eq!(chain.start(CHANNEL)[5], (CHANNEL_ENABLE, 0x101));
+    /// assert_eq!(chain.start(CHANNEL)[5], (CHANNEL_ENABLE_REGISTER, 0x101));
     /// ```
     #[must_use]
     pub const fn start(&self, channel: Channel) -> [(u32, u64); 6] {
-        let interrupts = INTERRUPT_BLOCK_DONE | INTERRUPT_ERRORS;
+        let interrupts = INTERRUPT_BLOCK_DONE | INTERRUPT_ERROR_MASK;
         [
             (
-                CONFIGURATION,
+                CONFIGURATION_REGISTER,
                 CONFIGURATION_ENABLE | CONFIGURATION_INTERRUPT_ENABLE,
             ),
-            (channel_configuration(channel), playback_configuration()),
+            (channel_configuration_register(channel), playback_configuration()),
             (
-                channel_link_pointer(channel),
+                channel_link_pointer_register(channel),
                 self.descriptor_physical_address_at(0),
             ),
-            (channel_interrupt_status_enable(channel), interrupts),
-            (channel_interrupt_signal_enable(channel), interrupts),
-            (CHANNEL_ENABLE, channel_enable(channel)),
+            (channel_interrupt_status_enable_register(channel), interrupts),
+            (channel_interrupt_signal_enable_register(channel), interrupts),
+            (CHANNEL_ENABLE_REGISTER, channel_enable(channel)),
         ]
     }
 
@@ -895,7 +896,7 @@ impl LoopingChain {
     /// false before it touches the ring or the descriptors.
     ///
     /// ```
-    /// use jh7110_audio_output::direct_memory_access::{CHANNEL, CHANNEL_ENABLE, ChainLayout, LoopingChain};
+    /// use jh7110_audio_output::direct_memory_access::{CHANNEL, CHANNEL_ENABLE_REGISTER, ChainLayout, LoopingChain};
     ///
     /// let region = 0x8000_0000;
     /// let layout = ChainLayout::new()
@@ -906,11 +907,11 @@ impl LoopingChain {
     ///     .with_block_frames(960)
     ///     .with_blocks(8);
     /// let chain = LoopingChain::new(layout).unwrap();
-    /// assert_eq!(chain.stop(CHANNEL), (CHANNEL_ENABLE, 0x100));
+    /// assert_eq!(chain.stop(CHANNEL), (CHANNEL_ENABLE_REGISTER, 0x100));
     /// ```
     #[must_use]
     pub const fn stop(&self, channel: Channel) -> (u32, u64) {
-        (CHANNEL_ENABLE, channel_disable(channel))
+        (CHANNEL_ENABLE_REGISTER, channel_disable(channel))
     }
 }
 
@@ -939,17 +940,17 @@ mod tests {
     #[test]
     fn register_offsets_follow_zephyr() {
         let channel = |index| Channel::new(index).unwrap();
-        assert_eq!(channel_configuration(channel(0)), 0x120);
-        assert_eq!(channel_link_pointer(channel(0)), 0x128);
-        assert_eq!(channel_interrupt_status_enable(channel(0)), 0x180);
-        assert_eq!(channel_interrupt_status(channel(0)), 0x188);
-        assert_eq!(channel_interrupt_signal_enable(channel(0)), 0x190);
-        assert_eq!(channel_interrupt_clear(channel(0)), 0x198);
-        assert_eq!(channel_configuration(channel(3)), 0x420);
+        assert_eq!(channel_configuration_register(channel(0)), 0x120);
+        assert_eq!(channel_link_pointer_register(channel(0)), 0x128);
+        assert_eq!(channel_interrupt_status_enable_register(channel(0)), 0x180);
+        assert_eq!(channel_interrupt_status_register(channel(0)), 0x188);
+        assert_eq!(channel_interrupt_signal_enable_register(channel(0)), 0x190);
+        assert_eq!(channel_interrupt_clear_register(channel(0)), 0x198);
+        assert_eq!(channel_configuration_register(channel(3)), 0x420);
         assert_eq!(channel_enable(channel(0)), 0x101);
         assert_eq!(channel_enable(channel(3)), 0x808);
         assert_eq!(channel_disable(channel(2)), 0x400);
-        assert_eq!(INTERRUPT_ERRORS, 0x003f_7fe0);
+        assert_eq!(INTERRUPT_ERROR_MASK, 0x003f_7fe0);
         assert_eq!(CONFIGURATION_ENABLE | CONFIGURATION_INTERRUPT_ENABLE, 0b11);
     }
 
@@ -968,16 +969,16 @@ mod tests {
     #[test]
     fn the_start_stores_enable_the_engine_and_every_interrupt() {
         let stores = chain().start(CHANNEL);
-        assert_eq!(stores[0], (CONFIGURATION, 0b11));
+        assert_eq!(stores[0], (CONFIGURATION_REGISTER, 0b11));
         assert_eq!(
             stores[3],
-            (channel_interrupt_status_enable(CHANNEL), 0x003f_7fe1)
+            (channel_interrupt_status_enable_register(CHANNEL), 0x003f_7fe1)
         );
         assert_eq!(
             stores[4],
-            (channel_interrupt_signal_enable(CHANNEL), 0x003f_7fe1)
+            (channel_interrupt_signal_enable_register(CHANNEL), 0x003f_7fe1)
         );
-        assert_eq!(stores[5], (CHANNEL_ENABLE, 0x101));
+        assert_eq!(stores[5], (CHANNEL_ENABLE_REGISTER, 0x101));
     }
 
     #[test]
@@ -1202,7 +1203,7 @@ mod tests {
         assert_eq!(chain.block_in_flight(ring + 8 * block), Some(7));
         assert_eq!(chain.block_in_flight(ring + 8 * block + 4), None);
         assert_eq!(chain.block_in_flight(ring - 4), None);
-        assert_eq!(channel_source_physical_address(CHANNEL), 0x100);
+        assert_eq!(channel_source_address_register(CHANNEL), 0x100);
     }
 
     #[test]
