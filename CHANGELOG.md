@@ -3,7 +3,7 @@
 Dates are UTC. One line per release, what changed and why, so a reader of the diff has the
 sentence beside it.
 
-## Unreleased
+## 0.1.0-pre.3
 
 - Add `ring::Request`, a builder for the rate, frame size, ring and block a client asks for, and take it in `ring::adjust`, so a caller sets each size by name and reads it back.
 - Derive `Hash` on `ring::Limits`, `ring::Geometry`, `ring::Placement` and `ring::Finished`, so a caller can use the ring's value types as keys.
