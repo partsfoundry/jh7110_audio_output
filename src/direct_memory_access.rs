@@ -880,13 +880,22 @@ impl LoopingChain {
                 CONFIGURATION_REGISTER,
                 CONFIGURATION_ENABLE | CONFIGURATION_INTERRUPT_ENABLE,
             ),
-            (channel_configuration_register(channel), playback_configuration()),
+            (
+                channel_configuration_register(channel),
+                playback_configuration(),
+            ),
             (
                 channel_link_pointer_register(channel),
                 self.descriptor_physical_address_at(0),
             ),
-            (channel_interrupt_status_enable_register(channel), interrupts),
-            (channel_interrupt_signal_enable_register(channel), interrupts),
+            (
+                channel_interrupt_status_enable_register(channel),
+                interrupts,
+            ),
+            (
+                channel_interrupt_signal_enable_register(channel),
+                interrupts,
+            ),
             (CHANNEL_ENABLE_REGISTER, channel_enable(channel)),
         ]
     }
@@ -972,11 +981,17 @@ mod tests {
         assert_eq!(stores[0], (CONFIGURATION_REGISTER, 0b11));
         assert_eq!(
             stores[3],
-            (channel_interrupt_status_enable_register(CHANNEL), 0x003f_7fe1)
+            (
+                channel_interrupt_status_enable_register(CHANNEL),
+                0x003f_7fe1
+            )
         );
         assert_eq!(
             stores[4],
-            (channel_interrupt_signal_enable_register(CHANNEL), 0x003f_7fe1)
+            (
+                channel_interrupt_signal_enable_register(CHANNEL),
+                0x003f_7fe1
+            )
         );
         assert_eq!(stores[5], (CHANNEL_ENABLE_REGISTER, 0x101));
     }
