@@ -16,7 +16,7 @@ src/direct_memory_access.rs: replace | with ^ in channel_enable # bit 8 + channe
 src/direct_memory_access.rs: replace | with ^ (8 mutants) # each constant joins disjoint fields: bits 14:5 and 21:16; 1:0 and 3:2; 10:8 and 13:11; 15:14 and 19:18; and bit 6, bits 13:8, bits 19:14, bit 58 and bit 63
 src/direct_memory_access.rs: replace | with ^ in playback_configuration (2 mutants) # bits 3:0, bits 15:11 (handshake 22) and bit 32 never overlap
 src/direct_memory_access.rs: replace | with ^ in LoopingChain::start (2 mutants) # bit 0 and bits 14:5 and 21:16 never overlap, nor do bits 0 and 1
-src/direct_memory_access.rs: replace + with - in LoopingChain::descriptor # converter::SAMPLE_PORT is 0, so adding it and subtracting it give the same address
+src/direct_memory_access.rs: replace + with - in LoopingChain::descriptor # converter::SAMPLE_PORT_REGISTER is 0, so adding it and subtracting it give the same address
 src/ring.rs: replace < with <= in adjust (5 mutants) # each takes the lesser or greater of two values, and both branches give the same value when the two are equal
 src/ring.rs: replace > with >= in adjust (2 mutants) # each clamps to a bound, and both branches give the same value when the operand equals the bound
 src/ring.rs: replace < with <= in Ring::write (2 mutants) # each takes the lesser of two counts, and both branches give the same count when the two are equal

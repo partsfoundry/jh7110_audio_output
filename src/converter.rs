@@ -27,27 +27,27 @@ pub const COMPATIBLE: &[u8] = b"starfive,jh7110-pwmdac";
 /// **The sample port**, offset `0x00`, Linux's `JH7110_PWMDAC_WDATA`: one 32-bit store is one
 /// stereo frame of two signed 16-bit samples.
 #[doc(alias = "JH7110_PWMDAC_WDATA")]
-pub const SAMPLE_PORT: u32 = 0x00;
+pub const SAMPLE_PORT_REGISTER: u32 = 0x00;
 
 /// **The control word**, offset `0x04`, Linux's `JH7110_PWMDAC_CTRL`.
 #[doc(alias = "JH7110_PWMDAC_CTRL")]
-pub const CONTROL: u32 = 0x04;
+pub const CONTROL_REGISTER: u32 = 0x04;
 
-/// Bit 0 of [`CONTROL`]: the converter runs. Linux's `JH7110_PWMDAC_ENABLE`.
+/// Bit 0 of [`CONTROL_REGISTER`]: the converter runs. Linux's `JH7110_PWMDAC_ENABLE`.
 #[doc(alias = "JH7110_PWMDAC_ENABLE")]
 pub const CONTROL_ENABLE: u32 = 1;
 
-/// Bit 1 of [`CONTROL`]: a 10-bit pulse width rather than 8. Linux's `JH7110_PWMDAC_SHIFT`, which
+/// Bit 1 of [`CONTROL_REGISTER`]: a 10-bit pulse width rather than 8. Linux's `JH7110_PWMDAC_SHIFT`, which
 /// its driver leaves clear.
 #[doc(alias = "JH7110_PWMDAC_SHIFT")]
 pub const CONTROL_TEN_BIT_WIDTH: u32 = 1 << 1;
 
-/// The lowest bit of [`CONTROL`]'s two-bit duty-cycle position field, bits 3:2. Linux's
+/// The lowest bit of [`CONTROL_REGISTER`]'s two-bit duty-cycle position field, bits 3:2. Linux's
 /// `JH7110_PWMDAC_DUTY_CYCLE_LOW`.
 #[doc(alias = "JH7110_PWMDAC_DUTY_CYCLE_LOW")]
 pub const CONTROL_DUTY_CYCLE_SHIFT: u32 = 2;
 
-/// Where in its period a pulse sits: the values of [`CONTROL`] bits 3:2. The order is that of the
+/// Where in its period a pulse sits: the values of [`CONTROL_REGISTER`] bits 3:2. The order is that of the
 /// field's values, not of the pulse's position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u32)]
@@ -60,7 +60,7 @@ pub enum DutyCycle {
     Center = 2,
 }
 
-/// The lowest bit of [`CONTROL`]'s nine-bit divider field, bits 12:4, which holds the divider
+/// The lowest bit of [`CONTROL_REGISTER`]'s nine-bit divider field, bits 12:4, which holds the divider
 /// minus one. Linux's `JH7110_PWMDAC_CNT_N_LOW`.
 #[doc(alias = "JH7110_PWMDAC_CNT_N_LOW")]
 pub const CONTROL_DIVIDER_SHIFT: u32 = 4;
@@ -68,18 +68,18 @@ pub const CONTROL_DIVIDER_SHIFT: u32 = 4;
 /// The largest divider bits 12:4 hold.
 pub const MAXIMUM_DIVIDER: u32 = 1 << 9;
 
-/// Bit 13 of [`CONTROL`]: data change. Linux's `JH7110_PWMDAC_DATA_CHANGE`, which its driver
+/// Bit 13 of [`CONTROL_REGISTER`]: data change. Linux's `JH7110_PWMDAC_DATA_CHANGE`, which its driver
 /// leaves clear; what it does is a bench question.
 #[doc(alias = "JH7110_PWMDAC_DATA_CHANGE")]
 pub const CONTROL_DATA_CHANGE: u32 = 1 << 13;
 
-/// Bit 14 of [`CONTROL`]: the converter inverts each sample's top bit, turning a signed sample
+/// Bit 14 of [`CONTROL_REGISTER`]: the converter inverts each sample's top bit, turning a signed sample
 /// into the unsigned pulse width it needs, so a zero sample is half width, which is silence.
 /// Linux's `JH7110_PWMDAC_DATA_MODE`, which its driver sets.
 #[doc(alias = "JH7110_PWMDAC_DATA_MODE")]
 pub const CONTROL_INVERT_MOST_SIGNIFICANT_BIT: u32 = 1 << 14;
 
-/// The lowest bit of [`CONTROL`]'s three-bit left-shift field, bits 17:15. Linux's
+/// The lowest bit of [`CONTROL_REGISTER`]'s three-bit left-shift field, bits 17:15. Linux's
 /// `JH7110_PWMDAC_DATA_SHIFT_LOW`; this crate leaves it 0, as Linux's driver does.
 #[doc(alias = "JH7110_PWMDAC_DATA_SHIFT_LOW")]
 pub const CONTROL_LEFT_SHIFT_SHIFT: u32 = 15;
@@ -115,8 +115,8 @@ impl core::fmt::Display for DividerError {
 
 impl core::error::Error for DividerError {}
 
-/// The system pin mux's last pad, GPIO63: its 16 output-enable words, from [`PIN_OUTPUT_ENABLE`]
-/// to [`PIN_OUTPUT_SELECT`], hold four pads each, GPIO0 to GPIO63.
+/// The system pin mux's last pad, GPIO63: its 16 output-enable words, from [`PIN_OUTPUT_ENABLE_REGISTER`]
+/// to [`PIN_OUTPUT_SELECT_REGISTER`], hold four pads each, GPIO0 to GPIO63.
 pub const LAST_PAD: u32 = 63;
 
 /// Why a pad was refused.
@@ -370,13 +370,13 @@ pub const PIN_MULTIPLEXER_BASE_PHYSICAL_ADDRESS: u64 = 0x1304_0000;
 /// `0x20`, GPIO32 to GPIO35) shows the layout. Index 0 drives the pad always, as the manual's
 /// "Configuring for Output" example writes it.
 #[doc(alias = "sys_iomux_gpo_doen_cfg")]
-pub const PIN_OUTPUT_ENABLE: u32 = 0x00;
+pub const PIN_OUTPUT_ENABLE_REGISTER: u32 = 0x00;
 
 /// The first output-select word, `FMUX 16`: four pads a word, one byte each, a seven-bit output
 /// signal index in the low bits of its byte. The manual's table 2-603 (`FMUX 24`, offset `0x60`,
 /// GPIO32 to GPIO35) shows the layout.
 #[doc(alias = "sys_iomux_gpo_dout_cfg")]
-pub const PIN_OUTPUT_SELECT: u32 = 0x40;
+pub const PIN_OUTPUT_SELECT_REGISTER: u32 = 0x40;
 
 /// One read-modify-write of a 32-bit pin-mux word: the word at `offset` keeps every bit outside
 /// `mask` and takes `value` inside it. The other pads of the word belong to other devices.
@@ -427,7 +427,7 @@ impl FieldStore {
 const fn select(pad: Pad, signal: u32) -> FieldStore {
     let shift = (pad.0 % 4) * 8;
     FieldStore {
-        offset: PIN_OUTPUT_SELECT + 4 * (pad.0 / 4),
+        offset: PIN_OUTPUT_SELECT_REGISTER + 4 * (pad.0 / 4),
         mask: 0x7f << shift,
         value: signal << shift,
     }
@@ -437,7 +437,7 @@ const fn select(pad: Pad, signal: u32) -> FieldStore {
 const fn drive(pad: Pad) -> FieldStore {
     let shift = (pad.0 % 4) * 8;
     FieldStore {
-        offset: PIN_OUTPUT_ENABLE + 4 * (pad.0 / 4),
+        offset: PIN_OUTPUT_ENABLE_REGISTER + 4 * (pad.0 / 4),
         mask: 0x3f << shift,
         value: 0,
     }

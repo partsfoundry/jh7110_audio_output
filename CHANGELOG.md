@@ -3,7 +3,7 @@
 Dates are UTC. One line per release, what changed and why, so a reader of the diff has the
 sentence beside it.
 
-## Unreleased
+## 0.1.0-pre.3
 
 - Add `ring::Request`, a builder for the rate, frame size, ring and block a client asks for, and take it in `ring::adjust`, so a caller sets each size by name and reads it back.
 - Derive `Hash` on `ring::Limits`, `ring::Geometry`, `ring::Placement` and `ring::Finished`, so a caller can use the ring's value types as keys.
@@ -22,6 +22,8 @@ sentence beside it.
 - Add `ring::Position` and return it from `ring::Ring::position`, so a caller cannot swap the counts.
 - Return `Result` from `ring::Ring::engine_at`, with `ring::EngineSlotError::PastRing` for a slot at or past the ring's block count, so a caller reads the refusal by name.
 - Mark `ring::Ring::write` `#[must_use]`, so a caller never ignores a write that took fewer frames than the caller offered.
+- End each register offset, and each function that answers one, in `_REGISTER` or `_register`, so neither reads as a register's value: `SAMPLE_PORT`, `CONTROL`, `PIN_OUTPUT_ENABLE`, `PIN_OUTPUT_SELECT`, `CONFIGURATION`, `CHANNEL_ENABLE`, `RESET` and the seven `channel_` functions. `channel_source_physical_address` is now `channel_source_address_register`, because it answers an offset and not an address.
+- Rename `INTERRUPT_ERRORS` to `INTERRUPT_ERROR_MASK`, because it holds several bits.
 
 ## 0.1.0-pre.2
 
