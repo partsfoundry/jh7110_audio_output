@@ -1,5 +1,10 @@
-# The one rule: nothing lands without a pull request, and a pull request an agent wrote says so in
-# its first line. the maintainer's account is the author GitHub shows, so the disclosure is the record.
+# The one rule: nothing lands without a pull request.
+
+## Blocked on
+
+Blocked on:
+
+While the pull request is a draft, the body needs a visible line that begins `Blocked on:` and names what has not happened yet, or reads `Blocked on: nothing` when nothing blocks it. The line must begin its own line, not trail a sentence, and it must not sit inside an HTML comment.
 
 ## What changed, and why
 
